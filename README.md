@@ -232,6 +232,30 @@ Valijson's JSON Reference implementation requires that two callback functions ar
 
 Valijson's test suite currently contains several hand-crafted tests and uses the standard [JSON Schema Test Suite](https://github.com/json-schema/JSON-Schema-Test-Suite) to test support for parts of the JSON Schema feature set that have been implemented.
 
+The test suite requires thirdparty modules to be checked out:
+
+```sh
+git submodule update --init --recursive
+```
+
+To build and run the test suite locally:
+
+```sh
+./scripts/test.sh
+```
+
+To run the full test suite with Docker and Docker Compose:
+
+```sh
+./scripts/compose.sh
+```
+
+The image installs the compiler, CMake, Boost (including Boost.JSON), Poco, and Qt 6. The remaining test dependencies come from `thirdparty`. Configuration requires every adapter, including both Qt adapters. The container runs the unit and JSON Schema suites plus the standalone RapidJSON allocator test, and returns a nonzero exit status on failure.
+
+The checkout is mounted at `/workspace`, so subsequent runs use source changes immediately without copying them into the image. A named volume at `/workspace/build` caches container build output separately from host builds.
+
+The wrapper runs as your host UID/GID and defaults to two build jobs; use `BUILD_JOBS=4 ./scripts/compose.sh` to change parallelism. Use `./scripts/compose.sh bash` for a container shell, then run `./scripts/test-container.sh` to rebuild and test after edits. To remove cached build output, run `docker compose down --volumes`.
+
 ### CMake
 
 The examples and test suite can be built using CMake:
