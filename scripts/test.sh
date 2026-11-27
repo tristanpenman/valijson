@@ -2,6 +2,16 @@
 
 set -eu
 
+if ! command -v cmake >/dev/null 2>&1; then
+    echo "Error: cmake was not found in PATH." >&2
+    echo "Install CMake, then run this script again:" >&2
+    echo "  Debian/Ubuntu: sudo apt install cmake" >&2
+    echo "  Fedora: sudo dnf install cmake" >&2
+    echo "  macOS (Homebrew): brew install cmake" >&2
+    echo "  Other platforms: https://cmake.org/download/" >&2
+    exit 1
+fi
+
 SOURCE_DIR=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 BUILD_DIR=${BUILD_DIR:-"${SOURCE_DIR}/build"}
 
