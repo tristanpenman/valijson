@@ -1,7 +1,11 @@
 #include <cstdio>
 #include <string>
 
+#ifdef VALIJSON_FUZZ_SIMDJSON
+#include <valijson/adapters/simdjson_adapter.hpp>
+#else
 #include <valijson/adapters/rapidjson_adapter.hpp>
+#endif
 #include <valijson/schema_parser.hpp>
 #include <valijson/validator.hpp>
 
@@ -10,8 +14,11 @@ using valijson::SchemaParser;
 using valijson::ValidationResults;
 using valijson::Validator;
 using valijson::adapters::AdapterTraits;
-using valijson::adapters::RapidJsonAdapter;
-using AdapterType = RapidJsonAdapter;
+#ifdef VALIJSON_FUZZ_SIMDJSON
+using AdapterType = valijson::adapters::SimdJsonAdapter;
+#else
+using AdapterType = valijson::adapters::RapidJsonAdapter;
+#endif
 using DocumentType = AdapterTraits<AdapterType>::DocumentType;
 
 namespace {
@@ -30,8 +37,12 @@ constexpr size_t kMaxCopyDepth = 1000;
 /// Parses JSON text into a document, which is the only adapter-specific code
 bool parseDocument(const char *data, size_t size, DocumentType &document)
 {
+#ifdef VALIJSON_FUZZ_SIMDJSON
+    return document.parse(std::string(data, size)) == simdjson::SUCCESS;
+#else
     document.Parse<rapidjson::kParseIterativeFlag>(data, size);
     return !document.HasParseError();
+#endif
 }
 
 void writeString(const std::string &value, std::string &json)

@@ -425,6 +425,8 @@ Valijson requires a compiler with full C++17 support.
 
 When building the test suite, Boost 1.54, Qt 5 or Qt 6, and Poco are optional dependencies.
 
+simdjson is built from the `thirdparty/simdjson` submodule. Set `valijson_EXCLUDE_SIMDJSON` to `ON` to build the test suite and examples without it.
+
 ## Supported Parsers
 
 Valijson supports JSON documents loaded using various JSON parser libraries. The list below gives the bundled version where a dependency is included as a submodule, or a supported baseline for dependencies that must be installed separately:
@@ -434,6 +436,7 @@ Valijson supports JSON documents loaded using various JSON parser libraries. The
  - [json11 (commit 2df9473)](https://github.com/dropbox/json11/tree/2df9473fb3605980db55ecddf34392a2e832ad35)
  - [jsoncpp 1.9.5](https://github.com/open-source-parsers/jsoncpp/releases/tag/1.9.5)
  - [nlohmann/json 3.1.2](https://github.com/nlohmann/json/releases/tag/v3.1.2)
+ - [simdjson 5.3.0](https://github.com/simdjson/simdjson/releases/tag/v5.3.0) (DOM API)
  - [RapidJSON (commit 06d58b9)](https://github.com/Tencent/rapidjson/tree/06d58b9e848c650114556a23294d0b6440078c61)
  - [PicoJSON (commit 9dfda04)](https://github.com/kazuho/picojson/tree/9dfda04e89c28a9e602ce9ef626dd9b6acbc6e60)
  - [yaml-cpp (commit 2decf96)](https://github.com/jbeder/yaml-cpp/tree/2decf96e915d2b0c26c68c1659665789dfef2633)
@@ -454,6 +457,22 @@ yaml-cpp keeps every scalar as a string, so `YamlCppAdapter` resolves the type o
  - a scalar with a `!!str`, `!!bool`, `!!int`, `!!float` or `!!null` tag is resolved as that type, and a scalar with any other tag is a string.
 
 YAML 1.1 booleans such as `yes` and `on` are strings. Scalars created in code, such as `YAML::Node(42)`, are resolved in the same way as plain scalars.
+
+### simdjson Support
+
+`SimdJsonAdapter`, provided by `<valijson/adapters/simdjson_adapter.hpp>`, supports simdjson's DOM API. simdjson is a compiled library, so your target must link against it (for example, `simdjson::simdjson` in CMake).
+
+simdjson DOM values refer to memory owned by their `simdjson::dom::parser`. Keep the parser alive, and do not parse another document with it, while adapters or iterators that refer to its values are in use. `SimdJsonDocument` owns a parser together with the parsed root, and is the document type used by `<valijson/utils/simdjson_utils.hpp>` and by remote-reference callbacks:
+
+```cpp
+valijson::adapters::SimdJsonDocument document;
+if (!valijson::utils::loadDocument("myTarget.json", document)) {
+    throw std::runtime_error("Failed to load target document");
+}
+valijson::adapters::SimdJsonAdapter adapter(document);
+```
+
+simdjson rejects integers outside the 64-bit range. Integers above `INT64_MAX` are exposed as doubles, so they can lose precision.
 
 ### Qt Support
 
