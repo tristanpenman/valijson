@@ -47,6 +47,11 @@
 #include <valijson/utils/poco_json_utils.hpp>
 #endif
 
+#ifdef VALIJSON_BUILD_SIMDJSON_ADAPTER
+#include <valijson/adapters/simdjson_adapter.hpp>
+#include <valijson/utils/simdjson_utils.hpp>
+#endif
+
 #define TEST_SUITE_DIR "../thirdparty/JSON-Schema-Test-Suite/validation/tests/"
 
 #define LOCAL_TEST_SUITE_DIR "../tests/data/test_suite/"
@@ -459,6 +464,9 @@ constexpr UnparseableFile kUnparseableFiles[] = {
     // such as -18446744073709551616, with "Not a valid unsigned integer"
     { "PocoJsonAdapter", "optional/bignum.json" },
 
+    // simdjson DOM rejects integers outside its supported 64-bit range.
+    { "SimdJsonAdapter", "optional/bignum.json" },
+
     // yaml-cpp rejects escaped surrogate pairs, such as "\ud83d\udca9", with
     // "invalid unicode"
     { "YamlCppAdapter", "format-idn-email.json" },
@@ -614,6 +622,14 @@ bool parseJson(const std::string &text, json11::Json &document)
     std::string err;
     document = json11::Json::parse(text, err);
     return err.empty();
+}
+#endif
+
+#ifdef VALIJSON_BUILD_SIMDJSON_ADAPTER
+bool parseJson(const std::string &text,
+               valijson::adapters::SimdJsonDocument &document)
+{
+    return document.parse(text) == simdjson::SUCCESS;
 }
 #endif
 
@@ -1052,6 +1068,10 @@ TEST_P(TestValidator, TestSuiteFile)
 #endif
 #ifdef VALIJSON_BUILD_POCO_ADAPTER
     processTestCases<valijson::adapters::PocoJsonAdapter>(path, dialect, file,
+                                                          testCases, failed);
+#endif
+#ifdef VALIJSON_BUILD_SIMDJSON_ADAPTER
+    processTestCases<valijson::adapters::SimdJsonAdapter>(path, dialect, file,
                                                           testCases, failed);
 #endif
 
