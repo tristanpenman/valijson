@@ -553,6 +553,29 @@ TEST_F(TestSimdJsonAdapter, LoadDocument)
         TEST_DATA_DIR "nonexistent-simdjson-test-file.json", document));
 }
 
+TEST_F(TestSimdJsonAdapter, ParseAndLoadOverloads)
+{
+    SimdJsonDocument document;
+    const simdjson::padded_string padded(std::string(R"({"value":[1,2]})"));
+    EXPECT_EQ(simdjson::SUCCESS, document.parse(padded));
+    EXPECT_TRUE(document.valid());
+    EXPECT_EQ(2u, SimdJsonAdapter(document).getObject().find("value")
+                      ->second.getArraySize());
+
+    EXPECT_NE(simdjson::SUCCESS,
+              document.parse(simdjson::padded_string(std::string("[1,"))));
+    EXPECT_FALSE(document.valid());
+
+    EXPECT_EQ(simdjson::SUCCESS,
+              document.load(TEST_DATA_DIR "array_strings_1_2_3.json"));
+    EXPECT_TRUE(document.valid());
+    EXPECT_EQ("1", SimdJsonAdapter(document).getArray().begin()->getString());
+
+    EXPECT_EQ(simdjson::IO_ERROR,
+              document.load(TEST_DATA_DIR "nonexistent-simdjson-test-file.json"));
+    EXPECT_FALSE(document.valid());
+}
+
 TEST_F(TestSimdJsonAdapter, Validation)
 {
     SimdJsonDocument schema;

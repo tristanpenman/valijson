@@ -96,10 +96,25 @@ class SimdJsonDocument
     /// Parse a JSON document and return the simdjson error code.
     simdjson::error_code parse(const std::string &json)
     {
-        simdjson::dom::element root;
-        const auto error = m_parser.parse(json).get(root);
-        m_valid = error == simdjson::SUCCESS;
-        return error;
+        return setRoot(m_parser.parse(json));
+    }
+
+    /**
+     * @brief   Parse a padded JSON document and return the simdjson error code.
+     *
+     * Unlike parse(const std::string &), this does not copy the document when
+     * the string has too little capacity for simdjson's padding. A
+     * simdjson::padded_string converts to padded_string_view.
+     */
+    simdjson::error_code parse(const simdjson::padded_string_view &json)
+    {
+        return setRoot(m_parser.parse(json));
+    }
+
+    /// Load and parse a JSON file and return the simdjson error code.
+    simdjson::error_code load(const std::string &path)
+    {
+        return setRoot(m_parser.load(path));
     }
 
     /// Return whether the most recent parse succeeded.
@@ -118,6 +133,14 @@ class SimdJsonDocument
     }
 
   private:
+    simdjson::error_code
+    setRoot(simdjson::simdjson_result<simdjson::dom::element> result)
+    {
+        const auto error = result.error();
+        m_valid = error == simdjson::SUCCESS;
+        return error;
+    }
+
     simdjson::dom::parser m_parser;
     bool m_valid = false;
 };
