@@ -198,3 +198,34 @@ TEST_F(TestValidationErrors, AdditionalPropertiesConstraintError_2)
 
     EXPECT_FALSE( results.popError(error) );
 }
+
+TEST_F(TestValidationErrors, PropertyNamesConstraintError)
+{
+    rapidjson::Document schemaDocument;
+    schemaDocument.Parse(R"({"propertyNames": {"maxLength": 3}})");
+    RapidJsonAdapter schemaAdapter(schemaDocument);
+
+    Schema schema;
+    SchemaParser schemaParser;
+    schemaParser.populateSchema(schemaAdapter, schema);
+
+    rapidjson::Document testDocument;
+    testDocument.Parse(R"({"abcd": 1, "ab": 2, "wxyz": 3})");
+    RapidJsonAdapter testAdapter(testDocument);
+
+    Validator validator;
+    ValidationResults results;
+    EXPECT_FALSE( validator.validate(schema, testAdapter, &results) );
+
+    ValidationResults::Error error;
+
+    EXPECT_TRUE( results.popError(error) );
+    EXPECT_EQ( "Failed to validate property name 'abcd' against 'propertyNames' subschema.", error.description );
+    EXPECT_EQ( "", error.jsonPointer );
+
+    EXPECT_TRUE( results.popError(error) );
+    EXPECT_EQ( "Failed to validate property name 'wxyz' against 'propertyNames' subschema.", error.description );
+    EXPECT_EQ( "", error.jsonPointer );
+
+    EXPECT_FALSE( results.popError(error) );
+}

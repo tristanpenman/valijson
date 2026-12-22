@@ -9623,17 +9623,23 @@ public:
             return true;
         }
 
+        bool validated = true;
         for (const typename AdapterType::ObjectMember m : m_target.asObject()) {
             adapters::StdStringAdapter stringAdapter(m.first);
             ValidationVisitor<adapters::StdStringAdapter, RegexEngine> validator(
                 stringAdapter, m_path, m_strictTypes, m_strictDateTime, nullptr, m_regexesCache);
 
             if (!validator.validateSchema(*constraint.getSubschema())) {
-                return false;
+                if (!m_results) {
+                    return false;
+                }
+                m_results->pushError(m_path, "Failed to validate property name '" + m.first +
+                        "' against 'propertyNames' subschema.");
+                validated = false;
             }
         }
 
-        return true;
+        return validated;
     }
 
     /**
