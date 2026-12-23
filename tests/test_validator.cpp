@@ -221,6 +221,7 @@ constexpr const char *kTestSuiteFiles[] = {
 
 const std::vector<const char *> kLocalTestFiles = {
     "draft6-draft7-features.json",
+    "integer-multiple-of.json",
 };
 
 //

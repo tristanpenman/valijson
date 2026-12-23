@@ -985,12 +985,13 @@ public:
                 }
                 return false;
             }
-            // Casting a double outside the range of int64_t is undefined
-            // behaviour, so check those values in floating point instead.
-            if (d < static_cast<double>(std::numeric_limits<int64_t>::min()) ||
+            // The cast below drops a fraction, and is undefined behaviour
+            // outside the range of int64_t, so check those values in floating
+            // point instead.
+            if (std::trunc(d) != d ||
+                    d < static_cast<double>(std::numeric_limits<int64_t>::min()) ||
                     d > static_cast<double>(std::numeric_limits<int64_t>::max())) {
-                if (fabs(remainder(d, static_cast<double>(divisor))) >
-                        std::numeric_limits<double>::epsilon()) {
+                if (std::fmod(d, static_cast<double>(divisor)) != 0) {
                     if (m_results) {
                         m_results->pushError(m_path, "Value should be a multiple of " + std::to_string(divisor));
                     }
