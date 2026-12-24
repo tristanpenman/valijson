@@ -84,3 +84,28 @@ TEST_F(TestIntegerType, Draft7AcceptsZeroFractionalPart)
     EXPECT_TRUE(validate(parser, "1.0"));
     EXPECT_FALSE(validate(parser, "1.5"));
 }
+
+TEST_F(TestIntegerType, MultipleOfAtInt64UpperBound)
+{
+    // 2^63 is one past INT64_MAX, but INT64_MAX rounds up to 2^63 when
+    // converted to double. The multipleOf check must handle this value in
+    // floating point instead of casting it to int64_t, which would be
+    // undefined behaviour.
+    rapidjson::Document schemaDocument;
+    schemaDocument.Parse(R"({"multipleOf": 2})");
+    Schema schema;
+    SchemaParser parser;
+    parser.populateSchema(RapidJsonAdapter(schemaDocument), schema);
+
+    rapidjson::Document document;
+    document.Parse("9223372036854775808.0");
+    ASSERT_TRUE(document.IsDouble());
+    EXPECT_TRUE(Validator().validate(schema, RapidJsonAdapter(document), nullptr));
+
+    document.Parse("9223372036854775808.0");
+    rapidjson::Document oddSchemaDocument;
+    oddSchemaDocument.Parse(R"({"multipleOf": 3})");
+    Schema oddSchema;
+    parser.populateSchema(RapidJsonAdapter(oddSchemaDocument), oddSchema);
+    EXPECT_FALSE(Validator().validate(oddSchema, RapidJsonAdapter(document), nullptr));
+}

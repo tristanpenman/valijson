@@ -987,10 +987,14 @@ public:
             }
             // The cast below drops a fraction, and is undefined behaviour
             // outside the range of int64_t, so check those values in floating
-            // point instead.
+            // point instead. INT64_MAX rounds up to 2^63 when converted to
+            // double, so use the exactly representable exclusive upper bound
+            // to avoid accepting 2^63 and casting it to int64_t.
+            const double int64UpperBound =
+                -static_cast<double>(std::numeric_limits<int64_t>::min());
             if (std::trunc(d) != d ||
                     d < static_cast<double>(std::numeric_limits<int64_t>::min()) ||
-                    d > static_cast<double>(std::numeric_limits<int64_t>::max())) {
+                    d >= int64UpperBound) {
                 if (std::fmod(d, static_cast<double>(divisor)) != 0) {
                     if (m_results) {
                         m_results->pushError(m_path, "Value should be a multiple of " + std::to_string(divisor));
