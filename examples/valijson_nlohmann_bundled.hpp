@@ -2081,7 +2081,6 @@ inline bool isIpv6Address(const std::string &s)
 #pragma once
 
 #include <algorithm>
-#include <cerrno>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
@@ -2133,16 +2132,30 @@ inline char decodePercentEncodedChar(const std::string &digits)
                 "expected two characters");
     }
 
-    errno = 0;
-    const char *begin = digits.c_str();
-    char *end = nullptr;
-    const unsigned long value = strtoul(begin, &end, 16);
-    if (end != begin && *end != '\0') {
+    // strtoul() would also accept leading whitespace and a sign, and
+    // reports no conversion for input such as "zz"; require exactly two
+    // hexadecimal digits instead.
+    const auto hexValue = [](char c) -> int {
+        if (c >= '0' && c <= '9') {
+            return c - '0';
+        }
+        if (c >= 'a' && c <= 'f') {
+            return c - 'a' + 10;
+        }
+        if (c >= 'A' && c <= 'F') {
+            return c - 'A' + 10;
+        }
+        return -1;
+    };
+
+    const int high = hexValue(digits[0]);
+    const int low = hexValue(digits[1]);
+    if (high < 0 || low < 0) {
         throwRuntimeError("Failed to decode %-encoded character '" +
                 digits + "'");
     }
 
-    return char(value);
+    return char(high * 16 + low);
 }
 
 /**
@@ -2275,7 +2288,17 @@ inline AdapterType resolveJsonPointer(
 #if VALIJSON_USE_EXCEPTIONS
         try {
 #endif
-            // Fragment must be non-negative integer
+            // Fragment must be non-negative integer. std::stoul() alone
+            // would accept leading whitespace, a sign, and trailing
+            // characters (for example "1abc" or "-0"), so require the
+            // whole token to consist of decimal digits first.
+            if (referenceToken.empty() ||
+                referenceToken.find_first_not_of("0123456789") !=
+                        std::string::npos) {
+                throwRuntimeError("Expected reference token to contain a "
+                        "non-negative integer to identify an element in the "
+                        "current array; actual token: " + referenceToken);
+            }
             const uint64_t index = std::stoul(referenceToken);
             typedef typename AdapterType::Array Array;
             const Array arr = node.asArray();

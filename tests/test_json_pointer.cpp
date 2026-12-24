@@ -432,3 +432,46 @@ TEST(TestJsonPointerSyntax, RejectsInvalidRelativeJsonPointers)
     EXPECT_FALSE(isRelativeJsonPointer("0##"));
     EXPECT_FALSE(isRelativeJsonPointer("0/foo~"));
 }
+
+#if VALIJSON_USE_EXCEPTIONS
+TEST_F(TestJsonPointer, RejectsMalformedArrayIndexTokens)
+{
+    rapidjson::Document document;
+    document.Parse(R"(["test0", "test1", "test2"])");
+    ASSERT_FALSE(document.HasParseError());
+    const RapidJsonAdapter adapter(document);
+
+    // std::stoul() would parse a numeric prefix of each of these tokens
+    for (const char *pointer : {"/1abc", "/+1", "/ 1", "/1 ", "/-0", "/0x1"}) {
+        EXPECT_THROW(resolveJsonPointer(adapter, pointer), std::runtime_error)
+                << pointer;
+    }
+
+    rapidjson::Document expected;
+    expected.Parse(R"("test1")");
+    ASSERT_FALSE(expected.HasParseError());
+    EXPECT_TRUE(resolveJsonPointer(adapter, "/1").equalTo(
+            RapidJsonAdapter(expected), true));
+}
+
+TEST_F(TestJsonPointer, RejectsMalformedPercentEncodedTokens)
+{
+    rapidjson::Document document;
+    document.Parse(R"({"A": 1})");
+    ASSERT_FALSE(document.HasParseError());
+    const RapidJsonAdapter adapter(document);
+
+    // strtoul() would accept a sign or leading whitespace, and report no
+    // conversion (decoding to a null byte) for "%zz"
+    for (const char *pointer : {"/%-1", "/%+1", "/% 1", "/%zz", "/%4g"}) {
+        EXPECT_THROW(resolveJsonPointer(adapter, pointer), std::runtime_error)
+                << pointer;
+    }
+
+    rapidjson::Document expected;
+    expected.Parse("1");
+    ASSERT_FALSE(expected.HasParseError());
+    EXPECT_TRUE(resolveJsonPointer(adapter, "/%41").equalTo(
+            RapidJsonAdapter(expected), true));
+}
+#endif
