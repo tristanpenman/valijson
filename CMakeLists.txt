@@ -15,6 +15,7 @@ option(valijson_BUILD_EXAMPLES "Build valijson examples." FALSE)
 option(valijson_BUILD_TESTS "Build valijson test suite." FALSE)
 option(valijson_EXCLUDE_BOOST "Exclude Boost when building test suite." FALSE)
 option(valijson_EXCLUDE_JSON11 "Exclude json11 when building test suite (json11 is archived upstream)." FALSE)
+option(valijson_EXCLUDE_SIMDJSON "Exclude simdjson when building test suite and examples." FALSE)
 option(valijson_REQUIRE_ALL_ADAPTER_TESTS "Fail configuration when optional adapter test dependencies are unavailable." FALSE)
 option(valijson_USE_FAST_FLOAT "Use the vendored fast_float library for string-to-double conversions." FALSE)
 option(valijson_USE_EXCEPTIONS "Use exceptions in valijson and included libs." TRUE)
@@ -142,6 +143,19 @@ add_library(yamlcpp ${yamlcpp_SOURCES})
 target_include_directories(yamlcpp SYSTEM PRIVATE thirdparty/yamlcpp/include)
 set_target_properties(yamlcpp PROPERTIES ARCHIVE_OUTPUT_DIRECTORY ${PROJECT_BINARY_DIR}/thirdparty/yamlcpp)
 
+# simdjson library
+set(valijson_SIMDJSON_TARGET "")
+if(NOT valijson_EXCLUDE_SIMDJSON)
+    if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/thirdparty/simdjson/CMakeLists.txt")
+        add_subdirectory(thirdparty/simdjson EXCLUDE_FROM_ALL)
+        set(valijson_SIMDJSON_TARGET simdjson::simdjson)
+    else()
+        message(WARNING
+            "thirdparty/simdjson not found; simdjson tests and examples will not be built. "
+            "Run 'git submodule update --init thirdparty/simdjson' to fetch it.")
+    endif()
+endif()
+
 # Not all of these are required for examples build it doesn't hurt to include them
 include_directories(include SYSTEM
     thirdparty/googletest/include
@@ -190,6 +204,14 @@ if(valijson_BUILD_TESTS)
     )
 
     set(TEST_LIBS gtest_main jsoncpp yamlcpp)
+
+    if(valijson_SIMDJSON_TARGET)
+        list(APPEND TEST_SOURCES tests/test_simdjson_adapter.cpp)
+        list(APPEND TEST_LIBS ${valijson_SIMDJSON_TARGET})
+    elseif(valijson_REQUIRE_ALL_ADAPTER_TESTS)
+        message(FATAL_ERROR
+            "simdjson is required when valijson_REQUIRE_ALL_ADAPTER_TESTS is enabled.")
+    endif()
 
     if(NOT valijson_EXCLUDE_JSON11)
         list(APPEND TEST_SOURCES tests/test_json11_adapter.cpp)
@@ -298,6 +320,10 @@ if(valijson_BUILD_TESTS)
 
     if(NOT valijson_EXCLUDE_JSON11)
         target_compile_definitions(test_suite PRIVATE "VALIJSON_BUILD_JSON11_ADAPTER")
+    endif()
+
+    if(valijson_SIMDJSON_TARGET)
+        target_compile_definitions(test_suite PRIVATE "VALIJSON_BUILD_SIMDJSON_ADAPTER")
     endif()
 
     target_link_libraries(test_suite ${TEST_LIBS} ${Boost_LIBRARIES})

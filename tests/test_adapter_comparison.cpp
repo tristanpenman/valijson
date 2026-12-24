@@ -51,6 +51,11 @@
 #include <valijson/utils/poco_json_utils.hpp>
 #endif
 
+#ifdef VALIJSON_BUILD_SIMDJSON_ADAPTER
+#include <valijson/adapters/simdjson_adapter.hpp>
+#include <valijson/utils/simdjson_utils.hpp>
+#endif
+
 #define TEST_DATA_DIR "../tests/data/documents/"
 
 using valijson::adapters::AdapterTraits;
@@ -748,3 +753,46 @@ TEST_F(TestAdapterComparison, PocoJsonVsQtVariant)
 #endif // VALIJSON_BUILD_QT_ADAPTER
 
 #endif // VALIJSON_BUILD_POCO_ADAPTER
+
+//
+// SimdJsonAdapter vs X
+// ------------------------------------------------------------------------------------------------
+
+#ifdef VALIJSON_BUILD_SIMDJSON_ADAPTER
+
+TEST_F(TestAdapterComparison, SimdJsonVsSimdJson)
+{
+    testComparison<
+        valijson::adapters::SimdJsonAdapter,
+        valijson::adapters::SimdJsonAdapter>();
+}
+
+TEST_F(TestAdapterComparison, SimdJsonVsJsonCpp)
+{
+    testComparison<
+        valijson::adapters::SimdJsonAdapter,
+        valijson::adapters::JsonCppAdapter>();
+}
+
+TEST_F(TestAdapterComparison, SimdJsonVsNlohmannJson)
+{
+    testComparison<
+        valijson::adapters::SimdJsonAdapter,
+        valijson::adapters::NlohmannJsonAdapter>();
+}
+
+TEST_F(TestAdapterComparison, SimdJsonVsPicoJson)
+{
+    testComparison<
+        valijson::adapters::SimdJsonAdapter,
+        valijson::adapters::PicoJsonAdapter>();
+}
+
+TEST_F(TestAdapterComparison, SimdJsonVsRapidJson)
+{
+    testComparison<
+        valijson::adapters::SimdJsonAdapter,
+        valijson::adapters::RapidJsonAdapter>();
+}
+
+#endif // VALIJSON_BUILD_SIMDJSON_ADAPTER
