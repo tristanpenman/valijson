@@ -10,7 +10,9 @@
 #include <stdexcept>
 
 #include <curlpp/cURLpp.hpp>
-#include <curlpp/Options.hpp>
+#include <curlpp/Easy.hpp>
+#include <curlpp/Option.hpp>
+#include <curlpp/Types.hpp>
 
 #include <valijson/adapters/rapidjson_adapter.hpp>
 #include <valijson/utils/rapidjson_utils.hpp>
@@ -34,7 +36,16 @@ const rapidjson::Document * fetchDocument(const std::string &uri)
     cout << "Fetching " << uri << "..." << endl;
     curlpp::Cleanup myCleanup;
     std::ostringstream os;
-    os << curlpp::options::Url(uri);
+    curlpp::Easy request;
+    request.setOpt<curlpp::OptionTrait<std::string, CURLOPT_URL>>(uri);
+    request.setOpt<curlpp::OptionTrait<curlpp::types::WriteFunctionFunctor,
+        CURLOPT_WRITEFUNCTION>>(
+            [&os](char *data, size_t size, size_t count) {
+                const size_t bytes = size * count;
+                os.write(data, static_cast<std::streamsize>(bytes));
+                return bytes;
+            });
+    request.perform();
     rapidjson::Document *fetchedRoot = new rapidjson::Document();
     fetchedRoot->template Parse<0>(os.str().c_str());
     return fetchedRoot;
