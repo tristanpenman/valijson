@@ -148,12 +148,14 @@ Validator validator(Validator::kStrongTypes, Validator::kStrictDateTime);
 
 ### Strict vs Permissive Numbers
 
-By default, the `number` type accepts non-finite values that an adapter exposes as numbers. Set `kStrictNumbers` to require a finite value for `"type": "number"`, including when using weak type checking.
+The default mode, `kPermissiveNumbers`, accepts NaN and both infinities for `"type": "number"` when the adapter exposes them as numbers. Set `kStrictNumbers` to require a finite value for that type in both strong and weak type checking. To require a finite number within a range, use `"type": "number"` alongside the bounds and enable `kStrictNumbers`.
 
 ```cpp
 Validator validator(Validator::kStrongTypes, Validator::kStrictDateTime,
                     Validator::kStrictNumbers);
 ```
+
+Note: The nlohmann/json and yaml-cpp adapters preserve native NaN and infinities as numbers. These values fail `"type": "null"` in both modes. This is a minor inconsistency with how nlohmann/json serializes them with `dump()` - it writes JSON `null` for any NaN or infinity. Parsing that output produces actual null values that satisfy `"type": "null"`.
 
 ## Regular Expression Engine
 
@@ -487,8 +489,8 @@ When compiling with older versions of Boost (< 1.76.0) you may see compiler warn
 
 yaml-cpp keeps every scalar as a string, so `YamlCppAdapter` resolves the type of a scalar with the [YAML 1.2 core schema](https://yaml.org/spec/1.2.2/#103-core-schema):
 
- - a plain scalar such as `true`, `42`, `0x2a`, `4.2` or `.inf` is a boolean or a number, and `~`, `null` or an empty value is null;
- - any other plain scalar, and any quoted or block scalar, such as `"42"`, is a string;
+ - a plain scalar such as `true`, `42`, `0x2a`, `4.2`, `.nan`, `.inf` or `-.inf` is a boolean or a number, and `~`, `null` or an empty value is null;
+ - any other plain scalar, and any quoted or block scalar, such as `"42"` or `".nan"`, is a string;
  - a scalar with a `!!str`, `!!bool`, `!!int`, `!!float` or `!!null` tag is resolved as that type, and a scalar with any other tag is a string.
 
 YAML 1.1 booleans such as `yes` and `on` are strings. Scalars created in code, such as `YAML::Node(42)`, are resolved in the same way as plain scalars.
