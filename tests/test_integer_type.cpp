@@ -109,3 +109,21 @@ TEST_F(TestIntegerType, MultipleOfAtInt64UpperBound)
     parser.populateSchema(RapidJsonAdapter(oddSchemaDocument), oddSchema);
     EXPECT_FALSE(Validator().validate(oddSchema, RapidJsonAdapter(document), nullptr));
 }
+
+TEST_F(TestIntegerType, MultipleOfKeepsLargeIntegerDivisorExact)
+{
+    rapidjson::Document schemaDocument;
+    schemaDocument.Parse(R"({"multipleOf": 9007199254740993})");
+    ASSERT_TRUE(schemaDocument["multipleOf"].IsInt64());
+    ASSERT_EQ(9007199254740993LL, schemaDocument["multipleOf"].GetInt64());
+    Schema schema;
+    SchemaParser parser;
+    parser.populateSchema(RapidJsonAdapter(schemaDocument), schema);
+
+    rapidjson::Document document;
+    document.Parse("9223372036854775808.0");
+    ASSERT_TRUE(document.IsDouble());
+
+    // 2^63 is divisible by 2^53, but not by 2^53 + 1.
+    EXPECT_FALSE(Validator().validate(schema, RapidJsonAdapter(document), nullptr));
+}
