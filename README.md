@@ -224,9 +224,11 @@ Things get more interesting when you build a schema using custom code, as illust
 
 ## JSON References
 
-The library includes support for local JSON References. Remote JSON References are supported only when the appropriate callback functions are provided.
+Valijson supports local JSON References. To resolve remote references, pass both a fetch callback and a release callback to `SchemaParser::populateSchema()`.
 
-Valijson's JSON Reference implementation requires that two callback functions are required. The first is expected to return a pointer to a newly fetched document. Valijson takes ownership of this pointer. The second callback function is used to release ownership of that pointer back to the application. Typically, this would immediately free the memory that was allocated for the document.
+During each `populateSchema()` call, Valijson calls the fetch callback at most once per resolved remote document URI. References to different fragments of the same document reuse the fetched document. The application's fetch callback decides which URIs to dereference and how to load them. It returns a pointer to the fetched document or `nullptr` if the URI is rejected or loading fails.
+
+Valijson takes ownership of each returned document and calls the release callback when it finishes processing the schema. The release callback typically frees the document.
 
 ## Test Suite
 
@@ -277,7 +279,7 @@ Valijson can be integrated either as git submodule or with `find_package()`.
 
 ### Valijson with CMake's FetchContent
 
-If you consume Valijson via `FetchContent`, you can avoid fetching Git submodules by setting `GIT_SUBMODULES` to an empty list. You will also need to keep tests and examples disabled.
+With CMake 3.16 or later, you can skip Git submodules in `FetchContent` by setting `GIT_SUBMODULES` to an empty list. Keep tests and examples disabled. See [CMake policy CMP0097](https://cmake.org/cmake/help/latest/policy/CMP0097.html).
 
 This is typically what you want for header-only usage:
 
@@ -287,7 +289,7 @@ include(FetchContent)
 FetchContent_Declare(
   valijson
   GIT_REPOSITORY https://github.com/tristanpenman/valijson.git
-  GIT_TAG v1.1.2
+  GIT_TAG v1.1.5
   GIT_SHALLOW TRUE
   GIT_SUBMODULES ""
 )
@@ -445,7 +447,7 @@ Doxygen documentation can be built by running 'doxygen' from the project root di
 
 ## Dependencies
 
-Valijson requires a compiler with full C++17 support.
+Valijson requires a compiler with full C++17 support. Building with CMake requires version 3.14 or later for both Valijson and JSON Inspector. The vendored simdjson build has the same minimum.
 
 When building the test suite, Boost 1.54, Qt 5 or Qt 6, and Poco are optional dependencies.
 
