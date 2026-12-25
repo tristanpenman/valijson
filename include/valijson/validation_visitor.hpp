@@ -51,6 +51,32 @@ inline bool isDoubleAnInteger(const AdapterType &target)
     return std::modf(value, &intPart) == 0.0;
 }
 
+inline bool isMultipleOfInteger(double value, int64_t divisor)
+{
+    if (divisor <= 0 || !std::isfinite(value) || std::trunc(value) != value) {
+        return false;
+    }
+
+    // INT64_MAX rounds up to 2^63 as a double.
+    const double int64LowerBound = static_cast<double>(std::numeric_limits<int64_t>::min());
+    if (value >= int64LowerBound && value < -int64LowerBound) {
+        return static_cast<int64_t>(value) % divisor == 0;
+    }
+
+    // Express the magnitude as an integer significand times a power of two.
+    int exponent = 0;
+    const double fraction = std::frexp(std::fabs(value), &exponent);
+    constexpr int significandBits = std::numeric_limits<double>::digits;
+    const auto significand = static_cast<uint64_t>(std::ldexp(fraction, significandBits));
+
+    // Cancel shared factors of two. Any powers of two left in the value
+    // are coprime to the remaining divisor.
+    for (int shift = exponent - significandBits; shift > 0 && divisor % 2 == 0; --shift) {
+        divisor /= 2;
+    }
+    return significand % static_cast<uint64_t>(divisor) == 0;
+}
+
 }  // namespace detail
 
 /**
@@ -969,14 +995,16 @@ public:
     {
         const int64_t divisor = constraint.getDivisor();
 
-        int64_t i = 0;
+        bool isMultiple;
         if (m_target.maybeInteger()) {
+            int64_t i = 0;
             if (!m_target.asInteger(i)) {
                 if (m_results) {
                     m_results->pushError(m_path, "Value could not be converted to an integer for multipleOf check");
                 }
                 return false;
             }
+            isMultiple = divisor > 0 && i % divisor == 0;
         } else if (m_target.maybeDouble()) {
             double d;
             if (!m_target.asDouble(d)) {
@@ -985,41 +1013,16 @@ public:
                 }
                 return false;
             }
-            // The cast below drops a fraction, and is undefined behaviour
-            // outside the range of int64_t, so check those values in floating
-            // point instead. INT64_MAX rounds up to 2^63 when converted to
-            // double, so use the exactly representable exclusive upper bound
-            // to avoid accepting 2^63 and casting it to int64_t.
-            const double int64UpperBound =
-                -static_cast<double>(std::numeric_limits<int64_t>::min());
-            if (std::trunc(d) != d ||
-                    d < static_cast<double>(std::numeric_limits<int64_t>::min()) ||
-                    d >= int64UpperBound) {
-                if (std::fmod(d, static_cast<double>(divisor)) != 0) {
-                    if (m_results) {
-                        m_results->pushError(m_path, "Value should be a multiple of " + std::to_string(divisor));
-                    }
-                    return false;
-                }
-                return true;
-            }
-            i = static_cast<int64_t>(d);
+            isMultiple = detail::isMultipleOfInteger(d, divisor);
         } else {
             return true;
         }
 
-        if (i == 0) {
-            return true;
+        if (!isMultiple && m_results) {
+            m_results->pushError(m_path, "Value should be a multiple of " + std::to_string(divisor));
         }
 
-        if (i % divisor != 0) {
-            if (m_results) {
-                m_results->pushError(m_path, "Value should be a multiple of " + std::to_string(divisor));
-            }
-            return false;
-        }
-
-        return true;
+        return isMultiple;
     }
 
     /**

@@ -88,9 +88,8 @@ TEST_F(TestIntegerType, Draft7AcceptsZeroFractionalPart)
 TEST_F(TestIntegerType, MultipleOfAtInt64UpperBound)
 {
     // 2^63 is one past INT64_MAX, but INT64_MAX rounds up to 2^63 when
-    // converted to double. The multipleOf check must handle this value in
-    // floating point instead of casting it to int64_t, which would be
-    // undefined behaviour.
+    // converted to double. The multipleOf check must handle this value
+    // without casting it to int64_t, which would be undefined behaviour.
     rapidjson::Document schemaDocument;
     schemaDocument.Parse(R"({"multipleOf": 2})");
     Schema schema;
@@ -108,6 +107,12 @@ TEST_F(TestIntegerType, MultipleOfAtInt64UpperBound)
     Schema oddSchema;
     parser.populateSchema(RapidJsonAdapter(oddSchemaDocument), oddSchema);
     EXPECT_FALSE(Validator().validate(oddSchema, RapidJsonAdapter(document), nullptr));
+
+    // 3 * 2^64 is above the unsigned 64-bit range too.
+    document.SetDouble(0x1.8p65);
+    EXPECT_TRUE(Validator().validate(oddSchema, RapidJsonAdapter(document), nullptr));
+    document.SetDouble(-0x1.8p65);
+    EXPECT_TRUE(Validator().validate(oddSchema, RapidJsonAdapter(document), nullptr));
 }
 
 TEST_F(TestIntegerType, MultipleOfKeepsLargeIntegerDivisorExact)
@@ -126,4 +131,9 @@ TEST_F(TestIntegerType, MultipleOfKeepsLargeIntegerDivisorExact)
 
     // 2^63 is divisible by 2^53, but not by 2^53 + 1.
     EXPECT_FALSE(Validator().validate(schema, RapidJsonAdapter(document), nullptr));
+
+    schemaDocument["multipleOf"].SetInt64(9007199254740992LL);
+    Schema powerOfTwoSchema;
+    parser.populateSchema(RapidJsonAdapter(schemaDocument), powerOfTwoSchema);
+    EXPECT_TRUE(Validator().validate(powerOfTwoSchema, RapidJsonAdapter(document), nullptr));
 }
