@@ -31,22 +31,33 @@ public:
         kPermissiveDateTime
     };
 
+    enum NumberMode
+    {
+        kStrictNumbers,
+        kPermissiveNumbers
+    };
+
     /**
      * @brief  Construct a Validator that uses strong type checking by default
      */
     ValidatorT()
       : strictTypes(true)
       , strictDateTime(true)
+      , strictNumbers(false)
     { }
 
     /**
-     * @brief  Construct a Validator using a specific type checking mode
+     * @brief  Construct a Validator with the specified validation modes
      *
      * @param  typeCheckingMode  choice of strong or weak type checking
+     * @param  dateTimeMode      choice of strict or permissive date/time formats
+     * @param  numberMode        whether non-finite values satisfy the number type
      */
-    ValidatorT(TypeCheckingMode typeCheckingMode, DateTimeMode dateTimeMode = kStrictDateTime)
+    ValidatorT(TypeCheckingMode typeCheckingMode, DateTimeMode dateTimeMode = kStrictDateTime,
+               NumberMode numberMode = kPermissiveNumbers)
       : strictTypes(typeCheckingMode == kStrongTypes)
       , strictDateTime(dateTimeMode == kStrictDateTime)
+      , strictNumbers(numberMode == kStrictNumbers)
     { }
 
     /**
@@ -79,7 +90,8 @@ public:
                 strictTypes,
                 strictDateTime,
                 results,
-                regexesCache);
+                regexesCache,
+                strictNumbers);
 
         return v.validateSchema(schema);
     }
@@ -91,6 +103,9 @@ private:
 
     /// Parse date/time values strictly, according to RFC-3999
     bool strictDateTime;
+
+    /// Require values that satisfy the number type to be finite
+    bool strictNumbers;
 
     /// Cached regex objects for pattern constraint. Key - pattern.
     std::unordered_map<std::string, RegexEngine> regexesCache;

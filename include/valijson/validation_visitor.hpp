@@ -103,18 +103,21 @@ public:
      *                      stop immediately.
      * @param  regexesCache Cache of already created RegexEngine objects for pattern
      *                      constraints.
+     * @param  strictNumbers Require values matching the number type to be finite.
      */
     ValidationVisitor(const AdapterType &target,
                       ValidationResults::Path path,
                       const bool strictTypes,
                       const bool strictDateTime,
                       ValidationResults *results,
-                      std::unordered_map<std::string, RegexEngine>& regexesCache)
+                      std::unordered_map<std::string, RegexEngine>& regexesCache,
+                      const bool strictNumbers = false)
       : m_target(target),
         m_path(std::move(path)),
         m_results(results),
         m_strictTypes(strictTypes),
         m_strictDateTime(strictDateTime),
+        m_strictNumbers(strictNumbers),
         m_regexesCache(regexesCache) { }
 
     /**
@@ -215,7 +218,7 @@ public:
         ValidationResults *childResults = (m_results) ? &newResults : nullptr;
 
         ValidationVisitor<AdapterType, RegexEngine> v(
-            m_target, m_path, m_strictTypes, m_strictDateTime, childResults, m_regexesCache);
+            m_target, m_path, m_strictTypes, m_strictDateTime, childResults, m_regexesCache, m_strictNumbers);
 
         constraint.applyToSubschemas(
                 ValidateSubschemas(m_target, m_path, false, true, v, childResults, &numValidated, nullptr));
@@ -248,8 +251,8 @@ public:
         ValidationResults* conditionalResults = (m_results) ? &newResults : nullptr;
 
         // Create a validator to evaluate the conditional
-        ValidationVisitor ifValidator(m_target, m_path, m_strictTypes, m_strictDateTime, nullptr, m_regexesCache);
-        ValidationVisitor thenElseValidator(m_target, m_path, m_strictTypes, m_strictDateTime, conditionalResults, m_regexesCache);
+        ValidationVisitor ifValidator(m_target, m_path, m_strictTypes, m_strictDateTime, nullptr, m_regexesCache, m_strictNumbers);
+        ValidationVisitor thenElseValidator(m_target, m_path, m_strictTypes, m_strictDateTime, conditionalResults, m_regexesCache, m_strictNumbers);
 
         bool validated = false;
         if (ifValidator.validateSchema(*constraint.getIfSubschema())) {
@@ -313,7 +316,7 @@ public:
 
         bool validated = false;
         for (const auto &el : arr) {
-            ValidationVisitor containsValidator(el, m_path, m_strictTypes, m_strictDateTime, nullptr, m_regexesCache);
+            ValidationVisitor containsValidator(el, m_path, m_strictTypes, m_strictDateTime, nullptr, m_regexesCache, m_strictNumbers);
             if (containsValidator.validateSchema(*subschema)) {
                 validated = true;
                 break;
@@ -604,7 +607,7 @@ public:
             constraint.applyToItemSubschemas(
                     ValidateItems(arr, m_path, true, m_results != nullptr,
                             m_strictTypes, m_strictDateTime, m_results, &numValidated,
-                            &validated, m_regexesCache));
+                            &validated, m_regexesCache, m_strictNumbers));
 
             if (!m_results && !validated) {
                 return false;
@@ -631,7 +634,7 @@ public:
                     });
 
                     ValidationVisitor<AdapterType, RegexEngine> validator(
-                        *itr, newPath, m_strictTypes, m_strictDateTime, m_results, m_regexesCache);
+                        *itr, newPath, m_strictTypes, m_strictDateTime, m_results, m_regexesCache, m_strictNumbers);
 
                     if (!validator.validateSchema(*additionalItemsSubschema)) {
                         if (m_results) {
@@ -1044,7 +1047,7 @@ public:
             return false;
         }
 
-        ValidationVisitor<AdapterType, RegexEngine> v(m_target, m_path, m_strictTypes, m_strictDateTime, nullptr, m_regexesCache);
+        ValidationVisitor<AdapterType, RegexEngine> v(m_target, m_path, m_strictTypes, m_strictDateTime, nullptr, m_regexesCache, m_strictNumbers);
         if (v.validateSchema(*subschema)) {
             if (m_results) {
                 m_results->pushError(m_path,
@@ -1071,7 +1074,7 @@ public:
         ValidationResults newResults;
         ValidationResults *childResults = (m_results) ? &newResults : nullptr;
         ValidationVisitor<AdapterType, RegexEngine> v(
-            m_target, m_path, m_strictTypes, m_strictDateTime, childResults, m_regexesCache);
+            m_target, m_path, m_strictTypes, m_strictDateTime, childResults, m_regexesCache, m_strictNumbers);
 
         constraint.applyToSubschemas(
                 ValidateSubschemas(m_target, m_path, true, true, v, childResults, &numValidated, nullptr));
@@ -1180,7 +1183,7 @@ public:
                 ValidatePropertySubschemas(
                         object, m_path, true, m_results != nullptr, true, m_strictTypes,
                         m_strictDateTime, m_results,
-                        &propertiesMatched, &validated, m_regexesCache));
+                        &propertiesMatched, &validated, m_regexesCache, m_strictNumbers));
 
         // Exit early if validation failed, and we're not collecting exhaustive
         // validation results
@@ -1194,7 +1197,7 @@ public:
                 ValidatePatternPropertySubschemas(
                         object, m_path, true, false, true, m_strictTypes, m_strictDateTime,
                         m_results, &propertiesMatched,
-                        &validated, m_regexesCache));
+                        &validated, m_regexesCache, m_strictNumbers));
 
         // Validate against additionalProperties subschema for any properties
         // that have not yet been matched
@@ -1231,7 +1234,7 @@ public:
                 });
 
                 // Create a validator to validate the property's value
-                ValidationVisitor validator(m.second, newPath, m_strictTypes, m_strictDateTime, m_results, m_regexesCache);
+                ValidationVisitor validator(m.second, newPath, m_strictTypes, m_strictDateTime, m_results, m_regexesCache, m_strictNumbers);
                 if (!validator.validateSchema(*additionalPropertiesSubschema)) {
                     if (m_results) {
                         m_results->pushError(m_path, "Failed to validate against additional properties schema.");
@@ -1262,7 +1265,7 @@ public:
         for (const typename AdapterType::ObjectMember m : m_target.asObject()) {
             adapters::StdStringAdapter stringAdapter(m.first);
             ValidationVisitor<adapters::StdStringAdapter, RegexEngine> validator(
-                stringAdapter, m_path, m_strictTypes, m_strictDateTime, nullptr, m_regexesCache);
+                stringAdapter, m_path, m_strictTypes, m_strictDateTime, nullptr, m_regexesCache, m_strictNumbers);
 
             if (!validator.validateSchema(*constraint.getSubschema())) {
                 if (!m_results) {
@@ -1341,7 +1344,7 @@ public:
 
             // Create a validator for the current array item
             ValidationVisitor<AdapterType, RegexEngine> validationVisitor(
-                item, newPath, m_strictTypes, m_strictDateTime, m_results, m_regexesCache);
+                item, newPath, m_strictTypes, m_strictDateTime, m_results, m_regexesCache, m_strictNumbers);
 
             // Perform validation
             if (!validationVisitor.validateSchema(*itemsSubschema)) {
@@ -1375,7 +1378,7 @@ public:
         {
             // ValidateNamedTypes functor assumes target is invalid
             bool validated = false;
-            constraint.applyToNamedTypes(ValidateNamedTypes(m_target, false, true, m_strictTypes,
+            constraint.applyToNamedTypes(ValidateNamedTypes(m_target, false, true, m_strictTypes, m_strictNumbers,
                     constraint.getIntegralNumbersAreIntegers(), &validated));
             if (validated) {
                 return true;
@@ -1608,13 +1611,15 @@ private:
                 ValidationResults *results,
                 unsigned int *numValidated,
                 bool *validated,
-                std::unordered_map<std::string, RegexEngine>& regexesCache)
+                std::unordered_map<std::string, RegexEngine>& regexesCache,
+                bool strictNumbers)
           : m_arr(arr),
             m_path(path),
             m_continueOnSuccess(continueOnSuccess),
             m_continueOnFailure(continueOnFailure),
             m_strictTypes(strictTypes),
             m_strictDateTime(strictDateTime),
+            m_strictNumbers(strictNumbers),
             m_results(results),
             m_numValidated(numValidated),
             m_validated(validated),
@@ -1639,7 +1644,7 @@ private:
             itr.advance(index);
 
             // Validate current array item
-            ValidationVisitor validator(*itr, newPath, m_strictTypes, m_strictDateTime, m_results, m_regexesCache);
+            ValidationVisitor validator(*itr, newPath, m_strictTypes, m_strictDateTime, m_results, m_regexesCache, m_strictNumbers);
             if (validator.validateSchema(*subschema)) {
                 if (m_numValidated) {
                     (*m_numValidated)++;
@@ -1667,6 +1672,7 @@ private:
         bool m_continueOnFailure;
         bool m_strictTypes;
         bool m_strictDateTime;
+        bool m_strictNumbers;
         ValidationResults * const m_results;
         unsigned int * const m_numValidated;
         bool * const m_validated;
@@ -1683,12 +1689,14 @@ private:
                 bool continueOnSuccess,
                 bool continueOnFailure,
                 bool strictTypes,
+                bool strictNumbers,
                 bool integralNumbersAreIntegers,
                 bool *validated)
           : m_target(target),
             m_continueOnSuccess(continueOnSuccess),
             m_continueOnFailure(continueOnFailure),
             m_strictTypes(strictTypes),
+            m_strictNumbers(strictNumbers),
             m_integralNumbersAreIntegers(integralNumbersAreIntegers),
             m_validated(validated) { }
 
@@ -1722,6 +1730,10 @@ private:
                 break;
             case TypeConstraint::kNumber:
                 valid = m_target.isNumber() || (!m_strictTypes && m_target.maybeDouble());
+                if (valid && m_strictNumbers && !m_target.isInteger()) {
+                    double number = 0.0;
+                    valid = m_target.asDouble(number) && std::isfinite(number);
+                }
                 break;
             case TypeConstraint::kObject:
                 valid = m_target.isObject();
@@ -1745,6 +1757,7 @@ private:
         const bool m_continueOnSuccess;
         const bool m_continueOnFailure;
         const bool m_strictTypes;
+        const bool m_strictNumbers;
         const bool m_integralNumbersAreIntegers;
         bool * const m_validated;
     };
@@ -1766,7 +1779,8 @@ private:
                 ValidationResults *results,
                 std::set<std::string> *propertiesMatched,
                 bool *validated,
-                std::unordered_map<std::string, RegexEngine>& regexesCache)
+                std::unordered_map<std::string, RegexEngine>& regexesCache,
+                bool strictNumbers)
           : m_object(object),
             m_path(path),
             m_continueOnSuccess(continueOnSuccess),
@@ -1774,6 +1788,7 @@ private:
             m_continueIfUnmatched(continueIfUnmatched),
             m_strictTypes(strictTypes),
             m_strictDateTime(strictDateTime),
+            m_strictNumbers(strictNumbers),
             m_results(results),
             m_propertiesMatched(propertiesMatched),
             m_validated(validated),
@@ -1812,7 +1827,7 @@ private:
                     });
 
                     // Recursively validate property's value
-                    ValidationVisitor validator(m.second, newPath, m_strictTypes, m_strictDateTime, m_results, m_regexesCache);
+                    ValidationVisitor validator(m.second, newPath, m_strictTypes, m_strictDateTime, m_results, m_regexesCache, m_strictNumbers);
                     if (validator.validateSchema(*subschema)) {
                         continue;
                     }
@@ -1848,6 +1863,7 @@ private:
         const bool m_continueIfUnmatched;
         const bool m_strictTypes;
         const bool m_strictDateTime;
+        const bool m_strictNumbers;
         ValidationResults * const m_results;
         std::set<std::string> * const m_propertiesMatched;
         bool * const m_validated;
@@ -1871,7 +1887,8 @@ private:
                 ValidationResults *results,
                 std::set<std::string> *propertiesMatched,
                 bool *validated,
-                std::unordered_map<std::string, RegexEngine>& regexesCache)
+                std::unordered_map<std::string, RegexEngine>& regexesCache,
+                bool strictNumbers)
           : m_object(object),
             m_path(path),
             m_continueOnSuccess(continueOnSuccess),
@@ -1879,6 +1896,7 @@ private:
             m_continueIfUnmatched(continueIfUnmatched),
             m_strictTypes(strictTypes),
             m_strictDateTime(strictDateTime),
+            m_strictNumbers(strictNumbers),
             m_results(results),
             m_propertiesMatched(propertiesMatched),
             m_validated(validated),
@@ -1905,7 +1923,7 @@ private:
             });
 
             // Recursively validate property's value
-            ValidationVisitor validator(itr->second, newPath, m_strictTypes, m_strictDateTime, m_results, m_regexesCache);
+            ValidationVisitor validator(itr->second, newPath, m_strictTypes, m_strictDateTime, m_results, m_regexesCache, m_strictNumbers);
             if (validator.validateSchema(*subschema)) {
                 return m_continueOnSuccess;
             }
@@ -1930,6 +1948,7 @@ private:
         const bool m_continueIfUnmatched;
         const bool m_strictTypes;
         const bool m_strictDateTime;
+        const bool m_strictNumbers;
         ValidationResults * const m_results;
         std::set<std::string> * const m_propertiesMatched;
         bool * const m_validated;
@@ -2078,6 +2097,9 @@ private:
 
     /// Option to parse date/time values strictly, according to RFC-3999
     bool m_strictDateTime;
+
+    /// Option to require finite values for the number type
+    bool m_strictNumbers;
 
     /// Cached regex objects for pattern constraint
     std::unordered_map<std::string, RegexEngine>& m_regexesCache;

@@ -146,6 +146,15 @@ The default is strict date/time validation, which is equivalent to:
 Validator validator(Validator::kStrongTypes, Validator::kStrictDateTime);
 ```
 
+### Strict vs Permissive Numbers
+
+By default, the `number` type accepts non-finite values that an adapter exposes as numbers. Set `kStrictNumbers` to require a finite value for `"type": "number"`, including when using weak type checking.
+
+```cpp
+Validator validator(Validator::kStrongTypes, Validator::kStrictDateTime,
+                    Validator::kStrictNumbers);
+```
+
 ## Regular Expression Engine
 
 When enforcing a 'pattern' property, a regular expression engine is used. By default, the default regular expression (`DefaultRegexEngine`) uses `std::regex`.

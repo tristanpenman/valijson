@@ -1,3 +1,4 @@
+#include <limits>
 #include <string>
 
 #include <gtest/gtest.h>
@@ -136,4 +137,68 @@ TEST_F(TestIntegerType, MultipleOfKeepsLargeIntegerDivisorExact)
     Schema powerOfTwoSchema;
     parser.populateSchema(RapidJsonAdapter(schemaDocument), powerOfTwoSchema);
     EXPECT_TRUE(Validator().validate(powerOfTwoSchema, RapidJsonAdapter(document), nullptr));
+}
+
+TEST_F(TestIntegerType, StrictNumbersRequireFiniteValues)
+{
+    rapidjson::Document schemaDocument;
+    schemaDocument.Parse(R"({"type": "number"})");
+    Schema schema;
+    SchemaParser().populateSchema(RapidJsonAdapter(schemaDocument), schema);
+
+    Validator defaultValidator;
+    Validator permissive(Validator::kStrongTypes, Validator::kStrictDateTime,
+                         Validator::kPermissiveNumbers);
+    Validator strict(Validator::kStrongTypes, Validator::kStrictDateTime,
+                     Validator::kStrictNumbers);
+    Validator weakStrict(Validator::kWeakTypes, Validator::kStrictDateTime,
+                         Validator::kStrictNumbers);
+    rapidjson::Document document;
+    const RapidJsonAdapter target(document);
+    using Limits = std::numeric_limits<double>;
+
+    for (const double value : {Limits::quiet_NaN(), Limits::infinity(), -Limits::infinity()}) {
+        document.SetDouble(value);
+        EXPECT_TRUE(defaultValidator.validate(schema, target, nullptr));
+        EXPECT_TRUE(permissive.validate(schema, target, nullptr));
+        EXPECT_FALSE(strict.validate(schema, target, nullptr));
+        EXPECT_FALSE(weakStrict.validate(schema, target, nullptr));
+    }
+
+    document.SetDouble(Limits::max());
+    EXPECT_TRUE(strict.validate(schema, target, nullptr));
+    document.SetInt(42);
+    EXPECT_TRUE(strict.validate(schema, target, nullptr));
+    document.SetString("2.5");
+    EXPECT_FALSE(strict.validate(schema, target, nullptr));
+    EXPECT_TRUE(weakStrict.validate(schema, target, nullptr));
+}
+
+TEST_F(TestIntegerType, StrictNumbersApplyToNestedTypes)
+{
+    rapidjson::Document document;
+    document.Parse(R"({"values": [0]})");
+    document["values"][0].SetDouble(std::numeric_limits<double>::quiet_NaN());
+    const RapidJsonAdapter target(document);
+    Validator permissive;
+    Validator strict(Validator::kStrongTypes, Validator::kStrictDateTime,
+                     Validator::kStrictNumbers);
+
+    for (const char *json : {
+             R"({"properties":{"values":{"items":[{"type":["number","null"]}]}}})",
+             R"({"patternProperties":{"^values$":{"contains":{"type":"number"}}}})",
+         }) {
+        SCOPED_TRACE(json);
+        rapidjson::Document schemaDocument;
+        schemaDocument.Parse(json);
+        ASSERT_FALSE(schemaDocument.HasParseError());
+        Schema schema;
+        SchemaParser().populateSchema(RapidJsonAdapter(schemaDocument), schema);
+
+        EXPECT_TRUE(permissive.validate(schema, target, nullptr));
+        EXPECT_FALSE(strict.validate(schema, target, nullptr));
+        valijson::ValidationResults results;
+        EXPECT_FALSE(strict.validate(schema, target, &results));
+        EXPECT_GT(results.numErrors(), 0u);
+    }
 }
