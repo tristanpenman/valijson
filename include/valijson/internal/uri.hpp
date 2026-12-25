@@ -48,24 +48,6 @@ inline std::optional<size_t> findSchemeEnd(const std::string &uri)
 }
 
 /**
- * @brief  Find the start of the authority of a URI
- *
- * @param  uri  URI to check
- *
- * @return position just past the '://' that follows the scheme, if \p uri
- *         starts with a scheme followed by an authority
- */
-inline std::optional<size_t> parseScheme(const std::string &uri)
-{
-    const auto schemeEnd = findSchemeEnd(uri);
-    if (!schemeEnd || uri.compare(*schemeEnd + 1, 2, "//") != 0) {
-        return std::nullopt;
-    }
-
-    return *schemeEnd + 3;
-}
-
-/**
  * @brief  Check whether a URI is absolute, i.e. whether it starts with a
  *         scheme
  *
@@ -91,109 +73,139 @@ inline bool isUrn(const std::string &documentUri) {
     return internal::regex_match(documentUri, pattern);
 }
 
-/**
- * Resolve a relative URI reference within a given scope.
- */
-inline std::string resolveRelativeUri(
-        const std::string &resolutionScope,
-        const std::string &relativeUri)
+namespace detail {
+
+/// Components of a URI reference, as defined in RFC 3986, section 3
+struct UriComponents
 {
-    // Trivial case: There is no relative URI to resolve
-    if (relativeUri.empty()) {
-        return resolutionScope;
+    std::optional<std::string> scheme;
+    std::optional<std::string> authority;
+    std::string path;
+    std::optional<std::string> query;
+    std::optional<std::string> fragment;
+};
+
+/**
+ * @brief  Split a URI reference into its components (RFC 3986, appendix B)
+ */
+inline UriComponents splitUri(const std::string &uri)
+{
+    UriComponents components;
+    size_t pos = 0;
+
+    if (const auto schemeEnd = findSchemeEnd(uri)) {
+        components.scheme = uri.substr(0, *schemeEnd);
+        pos = *schemeEnd + 1;
     }
 
-    // Trivial case: The relative URI is actually absolute, or is a URN
-    if (isUriAbsolute(relativeUri) || isUrn(relativeUri)) {
-        return relativeUri;
+    if (uri.compare(pos, 2, "//") == 0) {
+        const size_t authorityEnd = std::min(uri.find_first_of("/?#", pos + 2), uri.size());
+        components.authority = uri.substr(pos + 2, authorityEnd - pos - 2);
+        pos = authorityEnd;
     }
 
-    const auto authorityStart = parseScheme(resolutionScope);
-    std::string schemeAndAuthority;
-    std::string basePath;
-    if (authorityStart.has_value()) {
-        // Extract scheme+authority, e.g. http://userinfo@example.com:8080
-        const auto authorityEnd = resolutionScope.find('/', *authorityStart);
-        schemeAndAuthority = resolutionScope.substr(0, authorityEnd);
+    const size_t pathEnd = std::min(uri.find_first_of("?#", pos), uri.size());
+    components.path = uri.substr(pos, pathEnd - pos);
+    pos = pathEnd;
 
-        // Assume path starts immediately after scheme+authority
-        const std::string::size_type pathStart = schemeAndAuthority.size();
-
-        // Extract base path from resolution scope, or use '/' as default
-        basePath = pathStart < resolutionScope.size()
-                ? resolutionScope.substr(pathStart)
-                : "/";
-    } else if (const auto schemeEnd = findSchemeEnd(resolutionScope)) {
-        // A URI without an authority, such as 'tag:example.com,2025:a/b'. The
-        // path follows the scheme directly, and must not be merged with it.
-        schemeAndAuthority = resolutionScope.substr(0, *schemeEnd + 1);
-        basePath = resolutionScope.substr(*schemeEnd + 1);
-    } else {
-        // A relative resolution scope still represents a URI path. Relative
-        // references replace its final path segment rather than being appended
-        // directly to the complete filename.
-        basePath = resolutionScope;
+    if (pos < uri.size() && uri[pos] == '?') {
+        const size_t queryEnd = std::min(uri.find('#', pos), uri.size());
+        components.query = uri.substr(pos + 1, queryEnd - pos - 1);
+        pos = queryEnd;
     }
 
-    // Strip everything after fragment marker if present
-    const std::string::size_type baseFragmentPos = basePath.find('#');
-    if (baseFragmentPos != std::string::npos) {
-        basePath.erase(baseFragmentPos);
+    if (pos < uri.size() && uri[pos] == '#') {
+        components.fragment = uri.substr(pos + 1);
     }
 
-    // Strip everything after query marker if present (we need both)
-    const std::string::size_type baseQueryPos = basePath.find('?');
-    if (baseQueryPos != std::string::npos) {
-        basePath.erase(baseQueryPos);
+    return components;
+}
+
+/**
+ * @brief  Recompose a URI reference from its components (RFC 3986, section
+ *         5.3)
+ */
+inline std::string joinUri(const UriComponents &components)
+{
+    std::string uri;
+    if (components.scheme) {
+        uri += *components.scheme + ':';
+    }
+    if (components.authority) {
+        uri += "//" + *components.authority;
+    }
+    uri += components.path;
+    if (components.query) {
+        uri += '?' + *components.query;
+    }
+    if (components.fragment) {
+        uri += '#' + *components.fragment;
     }
 
-    // Next two cases...
-    if (!relativeUri.empty()) {
-        // Relative URI is just a fragment OR a query
-        if ((relativeUri[0] == '#') || relativeUri[0] == '?') {
-            // Append it to the scheme+authority and clean base path
-            return schemeAndAuthority + basePath + relativeUri;
+    return uri;
+}
+
+/**
+ * @brief  Remove '.' and '..' segments from an absolute path, as defined in
+ *         RFC 3986, section 5.2.4
+ *
+ * Empty segments are significant, so they are kept.
+ *
+ * @param  path  path starting with '/'
+ */
+inline std::string removeDotSegments(const std::string &path)
+{
+    std::vector<std::string> segments;
+    bool trailingSlash = false;
+    size_t start = 1;
+    while (true) {
+        const size_t end = std::min(path.find('/', start), path.size());
+        const bool last = end == path.size();
+        const std::string segment = path.substr(start, end - start);
+        if (segment == "." || segment == "..") {
+            if (segment == ".." && !segments.empty()) {
+                segments.pop_back();
+            }
+            trailingSlash = last;
+        } else {
+            segments.push_back(segment);
+            trailingSlash = false;
         }
+        if (last) {
+            break;
+        }
+        start = end + 1;
     }
 
-    // Split the relative URI into path and suffix components
-    std::string relativePath = relativeUri;
-    std::string suffix;
-    const std::string::size_type relativeFragmentPos = relativePath.find('#');
-    const std::string::size_type relativeQueryPos = relativePath.find('?');
-    const std::string::size_type suffixPos =
-            relativeFragmentPos == std::string::npos ? relativeQueryPos :
-            relativeQueryPos == std::string::npos ? relativeFragmentPos :
-            std::min(relativeFragmentPos, relativeQueryPos);
-    if (suffixPos != std::string::npos) {
-        suffix = relativePath.substr(suffixPos);
-        relativePath.erase(suffixPos);
+    std::string output;
+    for (const std::string &segment : segments) {
+        output += '/';
+        output += segment;
+    }
+    if (output.empty() || trailingSlash) {
+        output += '/';
     }
 
-    // Merged path can be constructed in two ways
-    std::string mergedPath;
-    if (!relativePath.empty() && relativePath[0] == '/') {
-        // Case 1: Relative path starts with `/` so we can use it as-is
-        mergedPath = relativePath;
-    } else {
-        // Case 2: We need to join the base path and relative path, which we do by
-        // stripping the base path of any segment after its last slash
-        const std::string::size_type lastSlashPos = basePath.find_last_of('/');
-        mergedPath = lastSlashPos == std::string::npos
-                ? relativePath
-                : basePath.substr(0, lastSlashPos + 1) + relativePath;
-    }
+    return output;
+}
 
-    // Resolve relative path segments
-    const bool absolutePath = !mergedPath.empty() && mergedPath[0] == '/';
+/**
+ * @brief  Normalise '.' and '..' segments of a relative path
+ *
+ * Valijson also resolves references against relative resolution scopes, such
+ * as the relative path of a schema file, which RFC 3986 does not define.
+ * Leading '..' segments are kept, so that the path stays relative.
+ */
+inline std::string normaliseRelativePath(const std::string &path)
+{
     std::vector<std::string> segments;
     std::string segment;
-    for (const char c : mergedPath) {
+    for (const char c : path) {
         if (c == '/') {
             if (segment == "..") {
                 if (!segments.empty() && segments.back() != "..") {
                     segments.pop_back();
-                } else if (!absolutePath) {
+                } else {
                     segments.push_back(segment);
                 }
             } else if (!segment.empty() && segment != ".") {
@@ -207,28 +219,107 @@ inline std::string resolveRelativeUri(
     if (segment == "..") {
         if (!segments.empty() && segments.back() != "..") {
             segments.pop_back();
-        } else if (!absolutePath) {
+        } else {
             segments.push_back(segment);
         }
     } else if (!segment.empty() && segment != ".") {
         segments.push_back(segment);
     }
 
-    // Generate final normalised path
-    std::string normalisedPath = absolutePath ? "/" : "";
+    std::string normalisedPath;
     for (auto itr = segments.begin(); itr != segments.end(); ++itr) {
         if (itr != segments.begin()) {
             normalisedPath += '/';
         }
         normalisedPath += *itr;
     }
-    if (!mergedPath.empty() && mergedPath[mergedPath.size() - 1] == '/' &&
+
+    // A path ending in '/' or in a '.' or '..' segment keeps its trailing slash
+    const bool endsWithDotSegment = (segment == "." || segment == "..") &&
+            path.size() > segment.size();
+    const bool trailingSlash = (!path.empty() && path[path.size() - 1] == '/') ||
+            endsWithDotSegment;
+    if (trailingSlash &&
             (normalisedPath.empty() || normalisedPath[normalisedPath.size() - 1] != '/')) {
         normalisedPath += '/';
     }
 
-    // Construct final URI
-    return schemeAndAuthority + normalisedPath + suffix;
+    return normalisedPath;
+}
+
+inline std::string removeDotSegmentsFromPath(const std::string &path)
+{
+    return !path.empty() && path[0] == '/'
+            ? removeDotSegments(path)
+            : normaliseRelativePath(path);
+}
+
+} // namespace detail
+
+/**
+ * Resolve a relative URI reference within a given scope, as defined in
+ * RFC 3986, section 5.2.
+ *
+ * Absolute references, including URNs, are returned as-is. The resolution
+ * scope may also be relative, e.g. the relative path of a schema file, in
+ * which case the result stays relative.
+ */
+inline std::string resolveRelativeUri(
+        const std::string &resolutionScope,
+        const std::string &relativeUri)
+{
+    if (isUriAbsolute(relativeUri) || isUrn(relativeUri)) {
+        return relativeUri;
+    }
+
+    const detail::UriComponents base = detail::splitUri(resolutionScope);
+    const detail::UriComponents reference = detail::splitUri(relativeUri);
+
+    detail::UriComponents target;
+    target.scheme = base.scheme;
+    target.fragment = reference.fragment;
+
+    if (reference.authority) {
+        target.authority = reference.authority;
+        target.path = detail::removeDotSegmentsFromPath(reference.path);
+        target.query = reference.query;
+    } else {
+        target.authority = base.authority;
+        if (reference.path.empty()) {
+            target.path = base.path;
+            target.query = reference.query ? reference.query : base.query;
+        } else {
+            if (reference.path[0] == '/') {
+                target.path = detail::removeDotSegmentsFromPath(reference.path);
+            } else {
+                // Merge paths (RFC 3986, section 5.2.3)
+                std::string merged;
+                if (base.authority && base.path.empty()) {
+                    merged = "/" + reference.path;
+                } else {
+                    const size_t lastSlash = base.path.rfind('/');
+                    merged = lastSlash == std::string::npos
+                            ? reference.path
+                            : base.path.substr(0, lastSlash + 1) + reference.path;
+                }
+                target.path = detail::removeDotSegmentsFromPath(merged);
+            }
+            target.query = reference.query;
+        }
+    }
+
+    // Keep the path from being read as an authority (RFC 3986, section 3.3)
+    // or its first segment as a scheme (RFC 3986, section 4.2)
+    if (!target.authority) {
+        if (target.path.compare(0, 2, "//") == 0) {
+            target.path = "/." + target.path;
+        } else if (!target.scheme &&
+                target.path.find(':') < target.path.find('/')) {
+            target.path = "./" + target.path;
+        }
+    }
+
+    return detail::joinUri(target);
 }
 
 } // namespace uri

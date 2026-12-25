@@ -40,11 +40,19 @@ TEST_P(TestUriResolution, ResolvesRelativeUri)
 }  // namespace
 
 INSTANTIATE_TEST_SUITE_P(
-        Rfc3986ImplementedNormalExamples,
+        Rfc3986NormalExamples,
         TestUriResolution,
         testing::Values(
                 UriResolutionTestCase{
+                        "http://a/b/c/d;p?q", "g:h", "g:h"},
+                UriResolutionTestCase{
                         "http://a/b/c/d;p?q", "g", "http://a/b/c/g"},
+                UriResolutionTestCase{
+                        "http://a/b/c/d;p?q", "//g", "http://g"},
+                UriResolutionTestCase{
+                        "http://a/b/c/d;p?q", ".", "http://a/b/c/"},
+                UriResolutionTestCase{
+                        "http://a/b/c/d;p?q", "..", "http://a/b/"},
                 UriResolutionTestCase{
                         "http://a/b/c/d;p?q", "./g", "http://a/b/c/g"},
                 UriResolutionTestCase{
@@ -57,6 +65,8 @@ INSTANTIATE_TEST_SUITE_P(
                         "http://a/b/c/d;p?q", "g?y", "http://a/b/c/g?y"},
                 UriResolutionTestCase{
                         "http://a/b/c/d;p?q", "g#s", "http://a/b/c/g#s"},
+                UriResolutionTestCase{
+                        "http://a/b/c/d;p?q", "#s", "http://a/b/c/d;p?q#s"},
                 UriResolutionTestCase{
                         "http://a/b/c/d;p?q", "g?y#s", "http://a/b/c/g?y#s"},
                 UriResolutionTestCase{
@@ -81,7 +91,7 @@ INSTANTIATE_TEST_SUITE_P(
                         "http://a/b/c/d;p?q", "../../g", "http://a/g"}));
 
 INSTANTIATE_TEST_SUITE_P(
-        Rfc3986ImplementedAbnormalExamples,
+        Rfc3986AbnormalExamples,
         TestUriResolution,
         testing::Values(
                 UriResolutionTestCase{
@@ -103,6 +113,8 @@ INSTANTIATE_TEST_SUITE_P(
                 UriResolutionTestCase{
                         "http://a/b/c/d;p?q", "./../g", "http://a/b/g"},
                 UriResolutionTestCase{
+                        "http://a/b/c/d;p?q", "./g/.", "http://a/b/c/g/"},
+                UriResolutionTestCase{
                         "http://a/b/c/d;p?q", "g/./h", "http://a/b/c/g/h"},
                 UriResolutionTestCase{
                         "http://a/b/c/d;p?q", "g/../h", "http://a/b/c/h"},
@@ -117,7 +129,97 @@ INSTANTIATE_TEST_SUITE_P(
                 UriResolutionTestCase{
                         "http://a/b/c/d;p?q", "g#s/./x", "http://a/b/c/g#s/./x"},
                 UriResolutionTestCase{
-                        "http://a/b/c/d;p?q", "g#s/../x", "http://a/b/c/g#s/../x"}));
+                        "http://a/b/c/d;p?q", "g#s/../x", "http://a/b/c/g#s/../x"},
+                UriResolutionTestCase{
+                        "http://a/b/c/d;p?q", "http:g", "http:g"}));
+
+INSTANTIATE_TEST_SUITE_P(
+        NetworkPathReferences,
+        TestUriResolution,
+        testing::Values(
+                UriResolutionTestCase{
+                        "http://example.com/a.json", "//other.example.com/b.json",
+                        "http://other.example.com/b.json"},
+                UriResolutionTestCase{
+                        "https://a/b/c", "//g/x/../y?q#f", "https://g/y?q#f"},
+                UriResolutionTestCase{
+                        "http://a/b/c", "//g?q", "http://g?q"},
+                UriResolutionTestCase{
+                        "http://a/b/c", "//g#f", "http://g#f"},
+                UriResolutionTestCase{
+                        "http://a/b/c", "//user@g:8080/", "http://user@g:8080/"},
+                UriResolutionTestCase{
+                        "http://a/b/c", "//g/a/../b", "http://g/b"}));
+
+INSTANTIATE_TEST_SUITE_P(
+        QueriesAndFragments,
+        TestUriResolution,
+        testing::Values(
+                UriResolutionTestCase{
+                        "http://a/b/c/d;p?q#old", "", "http://a/b/c/d;p?q"},
+                UriResolutionTestCase{
+                        "http://a/b/c/d;p?q#old", "#new", "http://a/b/c/d;p?q#new"},
+                UriResolutionTestCase{
+                        "http://a/b/c/d;p?q", "#", "http://a/b/c/d;p?q#"},
+                UriResolutionTestCase{
+                        "http://a/b/c/d;p?q", "?", "http://a/b/c/d;p?"},
+                UriResolutionTestCase{
+                        "http://example.com?version=1", "schema.json",
+                        "http://example.com/schema.json"},
+                UriResolutionTestCase{
+                        "http://example.com#root", "schema.json",
+                        "http://example.com/schema.json"},
+                UriResolutionTestCase{
+                        "http://example.com", "?x", "http://example.com?x"},
+                UriResolutionTestCase{
+                        "http://example.com", "#f", "http://example.com#f"}));
+
+INSTANTIATE_TEST_SUITE_P(
+        Authorities,
+        TestUriResolution,
+        testing::Values(
+                UriResolutionTestCase{
+                        "http://user@example.com:8080/a/b", "c",
+                        "http://user@example.com:8080/a/c"},
+                UriResolutionTestCase{
+                        "http://[::1]:8080/a/b", "../c", "http://[::1]:8080/c"},
+                UriResolutionTestCase{
+                        "file:/a/b", "../../../c", "file:/c"},
+                UriResolutionTestCase{
+                        "file:///a/b", "../c", "file:///c"}));
+
+INSTANTIATE_TEST_SUITE_P(
+        EmptySegments,
+        TestUriResolution,
+        testing::Values(
+                UriResolutionTestCase{
+                        "http://a/b/c/d;p?q", "g//h", "http://a/b/c/g//h"},
+                UriResolutionTestCase{
+                        "http://a/b//c/d", "e", "http://a/b//c/e"},
+                UriResolutionTestCase{
+                        "http://a/b//c/d", "../e", "http://a/b//e"}));
+
+// A resolved path must not be read as an authority or start with a scheme
+INSTANTIATE_TEST_SUITE_P(
+        AmbiguousPaths,
+        TestUriResolution,
+        testing::Values(
+                UriResolutionTestCase{"file:/a", "..//x", "file:/.//x"},
+                UriResolutionTestCase{"file:/a/b", "..//x", "file:/.//x"},
+                UriResolutionTestCase{"schemas/a.json", "../a:b.json", "./a:b.json"},
+                UriResolutionTestCase{"schemas/a.json", "./c:d.json", "schemas/c:d.json"}));
+
+INSTANTIATE_TEST_SUITE_P(
+        TerminalDotSegments,
+        TestUriResolution,
+        testing::Values(
+                UriResolutionTestCase{
+                        "http://example.com/a/b/c.json", "x/..", "http://example.com/a/b/"},
+                UriResolutionTestCase{
+                        "http://example.com/a.json", "x/.", "http://example.com/x/"},
+                UriResolutionTestCase{
+                        "http://a/b/c/d;p?q", "../../..", "http://a/"},
+                UriResolutionTestCase{"a/b", "c/..", "a/"}));
 
 INSTANTIATE_TEST_SUITE_P(
         ValijsonUriResolution,
@@ -162,7 +264,15 @@ INSTANTIATE_TEST_SUITE_P(
                 UriResolutionTestCase{
                         "schema-B.json",
                         "schema-C.json",
-                        "schema-C.json"}));
+                        "schema-C.json"},
+                UriResolutionTestCase{
+                        "schemas/a.json",
+                        "../common.json",
+                        "common.json"},
+                UriResolutionTestCase{
+                        "schemas/a.json",
+                        "../../common.json",
+                        "../common.json"}));
 
 // Regression test for an out-of-bounds read in normalised path handling.
 INSTANTIATE_TEST_SUITE_P(
