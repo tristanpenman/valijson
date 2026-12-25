@@ -31,6 +31,11 @@ cd ../tests/fuzzing
 	fuzzer.cpp /src/valijson/thirdparty/simdjson/singleheader/simdjson.cpp \
 	-o "${OUT}/simdjson_fuzzer"
 
+# shellcheck disable=SC2086
+"$CXX" $CXXFLAGS "$LIB_FUZZING_ENGINE" \
+	-I/src/valijson/include \
+	uri_fuzzer.cpp -o "${OUT}/uri_fuzzer"
+
 mkdir seed_corpus
 
 find "${SRC}/valijson/thirdparty/JSON-Schema-Test-Suite/validation/tests" -name "*.json" | while read file; do
@@ -40,3 +45,14 @@ done
 
 zip -j -r "${OUT}/fuzzer_seed_corpus.zip" seed_corpus
 cp "${OUT}/fuzzer_seed_corpus.zip" "${OUT}/simdjson_fuzzer_seed_corpus.zip"
+
+# Each seed for the URI fuzzer is a base URI and a reference, separated by a
+# newline: the examples from RFC 3986, section 5.4
+mkdir uri_seed_corpus
+for reference in g:h g ./g g/ /g //g '?y' 'g?y' '#s' 'g#s' 'g?y#s' ';x' 'g;x' \
+        'g;x?y#s' '' . ./ .. ../ ../g ../.. ../../ ../../g ../../../g /./g \
+        /../g g. .g g.. ..g ./../g ./g/. g/./h g/../h 'g;x=1/./y' \
+        'g;x=1/../y' 'g?y/./x' 'g?y/../x' 'g#s/./x' 'g#s/../x' http:g; do
+    printf 'http://a/b/c/d;p?q\n%s' "$reference" > uri_seed_corpus/"$(printf '%s' "$reference" | sha1sum | awk '{print $1}')"
+done
+zip -j -r "${OUT}/uri_fuzzer_seed_corpus.zip" uri_seed_corpus
