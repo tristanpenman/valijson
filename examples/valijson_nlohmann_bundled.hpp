@@ -532,6 +532,11 @@ struct AdapterTraits
 //
 // 3. std::istringstream      - fallback if neither of the above are available
 //
+// The implementations differ in which strings they accept, so parseDouble()
+// only accepts decimal numbers, and rejects numbers that are too large or too
+// small to represent. The streams of libc++ do not read subnormal numbers, so
+// the fallback rejects them there.
+//
 
 // attempt detection of std::from_chars support
 #ifndef VALIJSON_HAS_STD_FROM_CHARS
@@ -555,9 +560,87 @@ struct AdapterTraits
 
 namespace valijson {
 namespace internal {
+namespace detail {
+
+/**
+ * @brief  Check whether a string is a decimal number that every implementation
+ *         of parseDouble() reads the same way
+ *
+ * The number has an optional minus sign, digits with an optional decimal
+ * point, and an optional exponent. A leading plus sign, infinity, NaN,
+ * hexadecimal numbers and whitespace are not accepted, as only some of the
+ * implementations accept them.
+ *
+ * @param  input  string to check
+ *
+ * @return \c true if \p input is a decimal number
+ */
+inline bool isDecimalNumber(const std::string &input)
+{
+    size_t i = 0;
+    if (i < input.size() && input[i] == '-') {
+        ++i;
+    }
+
+    size_t digits = 0;
+    while (i < input.size() && input[i] >= '0' && input[i] <= '9') {
+        ++i;
+        ++digits;
+    }
+    if (i < input.size() && input[i] == '.') {
+        ++i;
+        while (i < input.size() && input[i] >= '0' && input[i] <= '9') {
+            ++i;
+            ++digits;
+        }
+    }
+    if (digits == 0) {
+        return false;
+    }
+
+    if (i < input.size() && (input[i] == 'e' || input[i] == 'E')) {
+        ++i;
+        if (i < input.size() && (input[i] == '+' || input[i] == '-')) {
+            ++i;
+        }
+        const size_t exponentBegin = i;
+        while (i < input.size() && input[i] >= '0' && input[i] <= '9') {
+            ++i;
+        }
+        if (i == exponentBegin) {
+            return false;
+        }
+    }
+
+    return i == input.size();
+}
+
+/**
+ * @brief  Check whether the significand of a decimal number has a digit other
+ *         than zero
+ */
+inline bool hasNonZeroSignificand(const std::string &input)
+{
+    for (const char c : input) {
+        if (c == 'e' || c == 'E') {
+            break;
+        }
+        if (c >= '1' && c <= '9') {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+} // namespace detail
 
 inline bool parseDouble(const std::string &input, double &result)
 {
+    if (!detail::isDecimalNumber(input)) {
+        return false;
+    }
+
 #if VALIJSON_HAS_STD_FROM_CHARS
     const char *begin = input.data();
     const char *end = begin + input.length();
@@ -584,6 +667,12 @@ inline bool parseDouble(const std::string &input, double &result)
         return false;
     }
 #endif
+
+    // A number that is too small to represent is rejected, as it is by
+    // std::from_chars, rather than read as zero
+    if (value == 0 && detail::hasNonZeroSignificand(input)) {
+        return false;
+    }
 
     result = value;
     return true;

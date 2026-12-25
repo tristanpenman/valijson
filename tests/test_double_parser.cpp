@@ -44,6 +44,40 @@ TEST(DoubleParser, ParsesCompleteFloatingPointStrings)
     EXPECT_FALSE(valijson::internal::parseDouble("1.5 ", result));
 }
 
+TEST(DoubleParser, ParsesDecimalNumbers)
+{
+    double result = 0.0;
+    EXPECT_TRUE(valijson::internal::parseDouble(".5", result));
+    EXPECT_DOUBLE_EQ(0.5, result);
+    EXPECT_TRUE(valijson::internal::parseDouble("5.", result));
+    EXPECT_DOUBLE_EQ(5.0, result);
+    EXPECT_TRUE(valijson::internal::parseDouble("00012", result));
+    EXPECT_DOUBLE_EQ(12.0, result);
+    EXPECT_TRUE(valijson::internal::parseDouble("1E+5", result));
+    EXPECT_DOUBLE_EQ(100000.0, result);
+    EXPECT_TRUE(valijson::internal::parseDouble("0e-400", result));
+    EXPECT_DOUBLE_EQ(0.0, result);
+
+    EXPECT_FALSE(valijson::internal::parseDouble("-", result));
+    EXPECT_FALSE(valijson::internal::parseDouble(".", result));
+    EXPECT_FALSE(valijson::internal::parseDouble("1e", result));
+    EXPECT_FALSE(valijson::internal::parseDouble("1e+", result));
+    EXPECT_FALSE(valijson::internal::parseDouble("--1", result));
+}
+
+// Numbers that only some implementations of parseDouble() accepted
+TEST(DoubleParser, RejectsNumbersThatAreNotPortable)
+{
+    double result = 0.0;
+    EXPECT_FALSE(valijson::internal::parseDouble("+1", result));
+    EXPECT_FALSE(valijson::internal::parseDouble("inf", result));
+    EXPECT_FALSE(valijson::internal::parseDouble("-infinity", result));
+    EXPECT_FALSE(valijson::internal::parseDouble("nan", result));
+    EXPECT_FALSE(valijson::internal::parseDouble("0x1p3", result));
+    EXPECT_FALSE(valijson::internal::parseDouble("1e400", result));
+    EXPECT_FALSE(valijson::internal::parseDouble("1e-400", result));
+}
+
 TEST(DoubleParser, IsIndependentOfGlobalLocale)
 {
     const std::locale commaLocale(
