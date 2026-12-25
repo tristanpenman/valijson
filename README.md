@@ -148,7 +148,9 @@ Validator validator(Validator::kStrongTypes, Validator::kStrictDateTime);
 
 ### Strict vs Permissive Numbers
 
-The default mode, `kPermissiveNumbers`, accepts NaN and both infinities for `"type": "number"` when the adapter exposes them as numbers. Set `kStrictNumbers` to require a finite value for that type in both strong and weak type checking. To require a finite number within a range, use `"type": "number"` alongside the bounds and enable `kStrictNumbers`.
+The default mode, `kPermissiveNumbers`, accepts NaN and both infinities for `"type": "number"` when the adapter exposes them as numbers. NaN fails all inclusive and exclusive numeric bounds. Infinities compare normally against each bound.
+
+Set `kStrictNumbers` to require a finite value for `"type": "number"` in both strong and weak type checking. In this mode, numeric bounds skip NaN and infinities, so a schema with bounds alone accepts them. To require a finite number within a range, use `"type": "number"` alongside the bounds.
 
 ```cpp
 Validator validator(Validator::kStrongTypes, Validator::kStrictDateTime,

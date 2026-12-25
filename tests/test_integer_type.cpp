@@ -202,3 +202,49 @@ TEST_F(TestIntegerType, StrictNumbersApplyToNestedTypes)
         EXPECT_GT(results.numErrors(), 0u);
     }
 }
+
+TEST_F(TestIntegerType, NumberModeControlsNonFiniteValuesAtBounds)
+{
+    const struct {
+        const char *keyword;
+        bool isMinimum;
+        bool acceptsEqual;
+    } bounds[] = {
+        {"minimum", true, true},
+        {"maximum", false, true},
+        {"exclusiveMinimum", true, false},
+        {"exclusiveMaximum", false, false},
+    };
+
+    Validator permissive;
+    Validator strict(Validator::kStrongTypes, Validator::kStrictDateTime,
+                     Validator::kStrictNumbers);
+    rapidjson::Document document;
+    const RapidJsonAdapter target(document);
+    using Limits = std::numeric_limits<double>;
+    for (const auto &bound : bounds) {
+        SCOPED_TRACE(bound.keyword);
+        rapidjson::Document schemaDocument;
+        schemaDocument.Parse((std::string("{\"") + bound.keyword + "\":0}").c_str());
+        ASSERT_FALSE(schemaDocument.HasParseError());
+        Schema schema;
+        SchemaParser().populateSchema(RapidJsonAdapter(schemaDocument), schema);
+
+        document.SetDouble(Limits::quiet_NaN());
+        valijson::ValidationResults results;
+        EXPECT_FALSE(permissive.validate(schema, target, &results));
+        EXPECT_EQ(results.numErrors(), 1u);
+        EXPECT_TRUE(strict.validate(schema, target, nullptr));
+
+        document.SetDouble(Limits::infinity());
+        EXPECT_EQ(bound.isMinimum, permissive.validate(schema, target, nullptr));
+        EXPECT_TRUE(strict.validate(schema, target, nullptr));
+        document.SetDouble(-Limits::infinity());
+        EXPECT_EQ(!bound.isMinimum, permissive.validate(schema, target, nullptr));
+        EXPECT_TRUE(strict.validate(schema, target, nullptr));
+
+        document.SetInt(0);
+        EXPECT_EQ(bound.acceptsEqual, permissive.validate(schema, target, nullptr));
+        EXPECT_EQ(bound.acceptsEqual, strict.validate(schema, target, nullptr));
+    }
+}

@@ -684,26 +684,24 @@ public:
             return false;
         }
 
-        const double maximum = constraint.getMaximum();
-
-        if (constraint.getExclusiveMaximum()) {
-            if (value >= maximum) {
-                if (m_results) {
-                    m_results->pushError(m_path, "Expected number less than " + std::to_string(maximum));
-                }
-
-                return false;
-            }
-
-        } else if (value > maximum) {
-            if (m_results) {
-                m_results->pushError(m_path, "Expected number less than or equal to " + std::to_string(maximum));
-            }
-
-            return false;
+        if (m_strictNumbers && !std::isfinite(value)) {
+            return true;
         }
 
-        return true;
+        const double maximum = constraint.getMaximum();
+        const bool exclusive = constraint.getExclusiveMaximum();
+        const bool violatesBound = std::isnan(value) ||
+                (exclusive ? value >= maximum : value > maximum);
+        if (!violatesBound) {
+            return true;
+        }
+
+        if (m_results) {
+            const char *message = exclusive ? "Expected number less than "
+                                            : "Expected number less than or equal to ";
+            m_results->pushError(m_path, message + std::to_string(maximum));
+        }
+        return false;
     }
 
     /**
@@ -809,25 +807,24 @@ public:
             return false;
         }
 
-        const double minimum = constraint.getMinimum();
-
-        if (constraint.getExclusiveMinimum()) {
-            if (value <= minimum) {
-                if (m_results) {
-                    m_results->pushError(m_path, "Expected number greater than " + std::to_string(minimum));
-                }
-
-                return false;
-            }
-        } else if (value < minimum) {
-            if (m_results) {
-                m_results->pushError(m_path, "Expected number greater than or equal to " + std::to_string(minimum));
-            }
-
-            return false;
+        if (m_strictNumbers && !std::isfinite(value)) {
+            return true;
         }
 
-        return true;
+        const double minimum = constraint.getMinimum();
+        const bool exclusive = constraint.getExclusiveMinimum();
+        const bool violatesBound = std::isnan(value) ||
+                (exclusive ? value <= minimum : value < minimum);
+        if (!violatesBound) {
+            return true;
+        }
+
+        if (m_results) {
+            const char *message = exclusive ? "Expected number greater than "
+                                            : "Expected number greater than or equal to ";
+            m_results->pushError(m_path, message + std::to_string(minimum));
+        }
+        return false;
     }
 
     /**
