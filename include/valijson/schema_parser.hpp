@@ -1393,7 +1393,14 @@ private:
         std::optional<std::string> updatedScope = currentScope;
         std::optional<DocumentRoot<AdapterType>> updatedRootNode;
         const std::optional<std::string> id = findId(node);
-        schemaRegistry.emplace(createRegistryKey(parentRootNode, nodePath), &subschema);
+
+        // The root is a part of the Schema object, which can be moved, so that
+        // pointers to it would become invalid. References to it are resolved to
+        // a separate subschema instead.
+        if (&subschema != rootSchema.root()) {
+            schemaRegistry.emplace(createRegistryKey(parentRootNode, nodePath), &subschema);
+        }
+
         if (id) {
             rootSchema.setSubschemaId(&subschema, *id);
             docCache.populated.emplace(removeEmptyFragment(*resolveId(currentScope, *id)),

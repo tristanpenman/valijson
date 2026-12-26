@@ -15,6 +15,7 @@
 #include <set>
 #include <sstream>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include <gtest/gtest.h>
@@ -952,12 +953,12 @@ class TestValidator : public testing::TestWithParam<TestSuiteFile>
 
         const typename AdapterType::Object object = testCase.getObject();
 
-        Schema schema;
+        Schema parsedSchema;
         SchemaParser parser(dialect.parserVersion);
 #if VALIJSON_USE_EXCEPTIONS
         try {
 #endif
-            parser.populateSchema(object.find("schema")->second, schema,
+            parser.populateSchema(object.find("schema")->second, parsedSchema,
                                   fetchDocument, freeDocument);
 #if VALIJSON_USE_EXCEPTIONS
         } catch (const std::exception &e) {
@@ -974,6 +975,9 @@ class TestValidator : public testing::TestWithParam<TestSuiteFile>
             return;
         }
 #endif
+
+        // Constraints must not refer to the schema that they were moved from
+        const Schema schema(std::move(parsedSchema));
 
         const AdapterType tests = object.find("tests")->second;
         Validator validator(tests.hasStrictTypes() ? Validator::kStrongTypes
