@@ -207,24 +207,31 @@
             ]
         },
         {
-            "description": "reference from the root to a definition in an embedded schema",
+            "description": "chain of references from the root to a definition in an embedded schema",
             "compatibility": "6",
             "schema": {
-                "$ref": "http://example.com/embedded#/definitions/a",
-                "definitions": {
-                    "embedded": {
-                        "$id": "http://example.com/embedded",
-                        "definitions": {
-                            "a": {
-                                "properties": {
-                                    "foo": {
-                                        "$ref": "other"
+                "$ref": "http://example.com/fetched#/definitions/b"
+            },
+            "externalSchemas": {
+                "http://example.com/fetched": {
+                    "definitions": {
+                        "b": {
+                            "$ref": "embedded/#/definitions/a"
+                        },
+                        "embedded": {
+                            "$id": "embedded/",
+                            "definitions": {
+                                "a": {
+                                    "properties": {
+                                        "foo": {
+                                            "$ref": "other"
+                                        }
                                     }
+                                },
+                                "other": {
+                                    "$id": "other",
+                                    "type": "string"
                                 }
-                            },
-                            "other": {
-                                "$id": "other",
-                                "type": "string"
                             }
                         }
                     }
