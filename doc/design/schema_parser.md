@@ -29,7 +29,7 @@ This step is a little more complicated. This occurs in `resolveThenPopulateSchem
 template<typename AdapterType>
 void resolveThenPopulateSchema(
     Schema &rootSchema,
-    const AdapterType &rootNode,
+    const DocumentRoot<AdapterType> &rootNode,
     const AdapterType &node,
     const Subschema &subschema,
     const opt::optional<std::string> currentScope,
@@ -54,6 +54,8 @@ If a JSON Reference is found, we must first resolve it. This may involve using t
 
 Resolving a JSON Reference may require a recursive call to `resolveThenPopulateSchema()`.
 
+A JSON Pointer without a URI, such as `#/definitions/foo`, is relative to the closest enclosing schema that has its own URI, or to the root of the document. Many schemas use identifiers without taking this into account, so if the JSON Pointer does not lead to a schema from there, the enclosing schemas are tried next, up to the root of the document. This is what `DocumentRoot` keeps track of.
+
 ## Populate Schema
 
 The next step in parsing a schema is a recursive call to `populateSchema()`. The recursive version of this function is declared as:
@@ -62,7 +64,7 @@ The next step in parsing a schema is a recursive call to `populateSchema()`. The
 template<typename AdapterType>
 void populateSchema(
     Schema &rootSchema,
-    const AdapterType &rootNode,
+    const DocumentRoot<AdapterType> &rootNode,
     const AdapterType &node,
     const Subschema &subschema,
     const opt::optional<std::string>& currentScope,
@@ -102,7 +104,7 @@ The first step in parsing a sub-schema is a call to `makeOrReuseSchema()`, decla
 template<typename AdapterType>
 const Subschema * makeOrReuseSchema(
     Schema &rootSchema,
-    const AdapterType &rootNode,
+    const DocumentRoot<AdapterType> &rootNode,
     const AdapterType &node,
     const opt::optional<std::string> currentScope,
     const std::string &nodePath,

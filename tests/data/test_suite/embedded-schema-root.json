@@ -313,6 +313,417 @@
                     "valid": false
                 }
             ]
+        },
+        {
+            "description": "JSON Pointer in an embedded schema that would refer to the reference itself (id)",
+            "compatibility": "=4",
+            "schema": {
+                "properties": {
+                    "name": {
+                        "type": "string"
+                    },
+                    "foo": {
+                        "id": "/properties/foo",
+                        "properties": {
+                            "name": {
+                                "$ref": "#/properties/name"
+                            }
+                        }
+                    }
+                }
+            },
+            "tests": [
+                {
+                    "description": "a string is valid",
+                    "data": {
+                        "foo": {
+                            "name": "a"
+                        }
+                    },
+                    "valid": true
+                },
+                {
+                    "description": "an integer is invalid",
+                    "data": {
+                        "foo": {
+                            "name": 1
+                        }
+                    },
+                    "valid": false
+                }
+            ]
+        },
+        {
+            "description": "JSON Pointer in an embedded schema that would refer to the reference itself ($id)",
+            "compatibility": "6",
+            "schema": {
+                "properties": {
+                    "name": {
+                        "type": "string"
+                    },
+                    "foo": {
+                        "$id": "/properties/foo",
+                        "properties": {
+                            "name": {
+                                "$ref": "#/properties/name"
+                            }
+                        }
+                    }
+                }
+            },
+            "tests": [
+                {
+                    "description": "a string is valid",
+                    "data": {
+                        "foo": {
+                            "name": "a"
+                        }
+                    },
+                    "valid": true
+                },
+                {
+                    "description": "an integer is invalid",
+                    "data": {
+                        "foo": {
+                            "name": 1
+                        }
+                    },
+                    "valid": false
+                }
+            ]
+        },
+        {
+            "description": "JSON Pointer that only exists in an enclosing embedded schema",
+            "compatibility": "6",
+            "schema": {
+                "properties": {
+                    "foo": {
+                        "$ref": "http://example.com/outer"
+                    }
+                },
+                "definitions": {
+                    "a": {
+                        "type": "integer"
+                    },
+                    "outer": {
+                        "$id": "http://example.com/outer",
+                        "definitions": {
+                            "a": {
+                                "type": "string"
+                            }
+                        },
+                        "properties": {
+                            "bar": {
+                                "$id": "http://example.com/inner",
+                                "properties": {
+                                    "baz": {
+                                        "$ref": "#/definitions/a"
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            "tests": [
+                {
+                    "description": "a string is valid",
+                    "data": {
+                        "foo": {
+                            "bar": {
+                                "baz": "a"
+                            }
+                        }
+                    },
+                    "valid": true
+                },
+                {
+                    "description": "an integer is invalid",
+                    "data": {
+                        "foo": {
+                            "bar": {
+                                "baz": 1
+                            }
+                        }
+                    },
+                    "valid": false
+                }
+            ]
+        },
+        {
+            "description": "fetched document that refers back to a definition in the root document",
+            "compatibility": "6",
+            "schema": {
+                "$id": "http://example.com/root",
+                "properties": {
+                    "foo": {
+                        "$ref": "fetched"
+                    }
+                },
+                "definitions": {
+                    "a": {
+                        "type": "string"
+                    }
+                }
+            },
+            "externalSchemas": {
+                "http://example.com/fetched": {
+                    "$ref": "root#/definitions/a"
+                }
+            },
+            "tests": [
+                {
+                    "description": "a string is valid",
+                    "data": {
+                        "foo": "a"
+                    },
+                    "valid": true
+                },
+                {
+                    "description": "an integer is invalid",
+                    "data": {
+                        "foo": 1
+                    },
+                    "valid": false
+                }
+            ]
+        },
+        {
+            "description": "JSON Pointer relative to the identifier of a fetched document",
+            "compatibility": "6",
+            "schema": {
+                "properties": {
+                    "bar": {
+                        "$ref": "http://example.com/fetched"
+                    },
+                    "foo": {
+                        "$ref": "http://example.com/canonical#/definitions/a"
+                    }
+                }
+            },
+            "externalSchemas": {
+                "http://example.com/fetched": {
+                    "$id": "http://example.com/canonical",
+                    "definitions": {
+                        "a": {
+                            "type": "string"
+                        }
+                    }
+                }
+            },
+            "tests": [
+                {
+                    "description": "a string is valid",
+                    "data": {
+                        "foo": "a"
+                    },
+                    "valid": true
+                },
+                {
+                    "description": "an integer is invalid",
+                    "data": {
+                        "foo": 1
+                    },
+                    "valid": false
+                }
+            ]
+        },
+        {
+            "description": "identifier that looks like the location of another schema",
+            "compatibility": "6",
+            "schema": {
+                "properties": {
+                    "bar": {
+                        "$id": "##/definitions/a",
+                        "type": "integer"
+                    },
+                    "foo": {
+                        "$ref": "#/definitions/a"
+                    }
+                },
+                "definitions": {
+                    "a": {
+                        "type": "string"
+                    }
+                }
+            },
+            "tests": [
+                {
+                    "description": "a string is valid",
+                    "data": {
+                        "foo": "a"
+                    },
+                    "valid": true
+                },
+                {
+                    "description": "an integer is invalid",
+                    "data": {
+                        "foo": 1
+                    },
+                    "valid": false
+                }
+            ]
+        },
+        {
+            "description": "array index with leading zeros in an embedded schema",
+            "compatibility": "6",
+            "schema": {
+                "properties": {
+                    "foo": {
+                        "$id": "http://example.com/embedded",
+                        "properties": {
+                            "bar": {
+                                "$ref": "#/definitions/a/allOf/00"
+                            }
+                        }
+                    }
+                },
+                "definitions": {
+                    "a": {
+                        "allOf": [
+                            {
+                                "type": "string"
+                            }
+                        ]
+                    }
+                }
+            },
+            "tests": [
+                {
+                    "description": "a string is valid",
+                    "data": {
+                        "foo": {
+                            "bar": "a"
+                        }
+                    },
+                    "valid": true
+                },
+                {
+                    "description": "an integer is invalid",
+                    "data": {
+                        "foo": {
+                            "bar": 1
+                        }
+                    },
+                    "valid": false
+                }
+            ]
+        },
+        {
+            "description": "required property that is first referred to by its identifier",
+            "compatibility": "=3",
+            "schema": {
+                "properties": {
+                    "a": {
+                        "$ref": "#b"
+                    },
+                    "b": {
+                        "required": true,
+                        "id": "#b"
+                    }
+                }
+            },
+            "tests": [
+                {
+                    "description": "both properties are valid",
+                    "data": {
+                        "a": 1,
+                        "b": 1
+                    },
+                    "valid": true
+                },
+                {
+                    "description": "a missing property is invalid",
+                    "data": {
+                        "a": 1
+                    },
+                    "valid": false
+                },
+                {
+                    "description": "a missing property with a reference is invalid",
+                    "data": {
+                        "b": 1
+                    },
+                    "valid": false
+                }
+            ]
+        },
+        {
+            "description": "required property that is first referred to by its location",
+            "compatibility": "=3",
+            "schema": {
+                "properties": {
+                    "a": {
+                        "$ref": "#/properties/b"
+                    },
+                    "b": {
+                        "required": true
+                    }
+                }
+            },
+            "tests": [
+                {
+                    "description": "both properties are valid",
+                    "data": {
+                        "a": 1,
+                        "b": 1
+                    },
+                    "valid": true
+                },
+                {
+                    "description": "a missing property is invalid",
+                    "data": {
+                        "a": 1
+                    },
+                    "valid": false
+                },
+                {
+                    "description": "a missing property with a reference is invalid",
+                    "data": {
+                        "b": 1
+                    },
+                    "valid": false
+                }
+            ]
+        },
+        {
+            "description": "fetched document that refers to an embedded schema in the root document",
+            "compatibility": "6",
+            "schema": {
+                "$id": "http://example.com/root",
+                "properties": {
+                    "foo": {
+                        "$ref": "fetched"
+                    }
+                },
+                "definitions": {
+                    "a": {
+                        "$id": "embedded",
+                        "type": "string"
+                    }
+                }
+            },
+            "externalSchemas": {
+                "http://example.com/fetched": {
+                    "$ref": "embedded"
+                }
+            },
+            "tests": [
+                {
+                    "description": "a string is valid",
+                    "data": {
+                        "foo": "a"
+                    },
+                    "valid": true
+                },
+                {
+                    "description": "an integer is invalid",
+                    "data": {
+                        "foo": 1
+                    },
+                    "valid": false
+                }
+            ]
         }
     ]
 }
