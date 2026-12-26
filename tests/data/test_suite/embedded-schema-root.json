@@ -1,0 +1,318 @@
+{
+    "tests": [
+        {
+            "description": "JSON Pointer in a schema that is found by its plain name",
+            "compatibility": "6",
+            "schema": {
+                "properties": {
+                    "foo": {
+                        "$ref": "#foo"
+                    }
+                },
+                "definitions": {
+                    "a": {
+                        "$id": "#foo",
+                        "properties": {
+                            "bar": {
+                                "$ref": "#/definitions/b"
+                            }
+                        }
+                    },
+                    "b": {
+                        "type": "string"
+                    }
+                }
+            },
+            "tests": [
+                {
+                    "description": "a string is valid",
+                    "data": {
+                        "foo": {
+                            "bar": "a"
+                        }
+                    },
+                    "valid": true
+                },
+                {
+                    "description": "an integer is invalid",
+                    "data": {
+                        "foo": {
+                            "bar": 1
+                        }
+                    },
+                    "valid": false
+                }
+            ]
+        },
+        {
+            "description": "reference to the root in a schema that is found by its plain name",
+            "compatibility": "6",
+            "schema": {
+                "type": "object",
+                "properties": {
+                    "foo": {
+                        "$ref": "#foo"
+                    }
+                },
+                "definitions": {
+                    "a": {
+                        "$id": "#foo",
+                        "type": "array",
+                        "items": {
+                            "$ref": "#"
+                        }
+                    }
+                }
+            },
+            "tests": [
+                {
+                    "description": "the root is an object",
+                    "data": {
+                        "foo": [
+                            {}
+                        ]
+                    },
+                    "valid": true
+                },
+                {
+                    "description": "the root is not an array",
+                    "data": {
+                        "foo": [
+                            []
+                        ]
+                    },
+                    "valid": false
+                }
+            ]
+        },
+        {
+            "description": "JSON Pointer in an embedded schema is relative to the embedded schema",
+            "compatibility": "6",
+            "schema": {
+                "properties": {
+                    "foo": {
+                        "$id": "http://example.com/embedded",
+                        "properties": {
+                            "bar": {
+                                "$ref": "#/definitions/b"
+                            }
+                        },
+                        "definitions": {
+                            "b": {
+                                "type": "string"
+                            }
+                        }
+                    }
+                },
+                "definitions": {
+                    "b": {
+                        "type": "integer"
+                    }
+                }
+            },
+            "tests": [
+                {
+                    "description": "a string is valid",
+                    "data": {
+                        "foo": {
+                            "bar": "a"
+                        }
+                    },
+                    "valid": true
+                },
+                {
+                    "description": "an integer is invalid",
+                    "data": {
+                        "foo": {
+                            "bar": 1
+                        }
+                    },
+                    "valid": false
+                }
+            ]
+        },
+        {
+            "description": "JSON Pointer in an embedded schema that only exists in the document",
+            "compatibility": "6",
+            "schema": {
+                "properties": {
+                    "foo": {
+                        "$id": "http://example.com/embedded",
+                        "properties": {
+                            "bar": {
+                                "$ref": "#/definitions/b"
+                            }
+                        }
+                    }
+                },
+                "definitions": {
+                    "b": {
+                        "type": "string"
+                    }
+                }
+            },
+            "tests": [
+                {
+                    "description": "a string is valid",
+                    "data": {
+                        "foo": {
+                            "bar": "a"
+                        }
+                    },
+                    "valid": true
+                },
+                {
+                    "description": "an integer is invalid",
+                    "data": {
+                        "foo": {
+                            "bar": 1
+                        }
+                    },
+                    "valid": false
+                }
+            ]
+        },
+        {
+            "description": "reference between embedded schemas",
+            "compatibility": "6",
+            "schema": {
+                "$id": "http://example.com/root",
+                "properties": {
+                    "foo": {
+                        "$ref": "a"
+                    }
+                },
+                "definitions": {
+                    "a": {
+                        "$id": "a",
+                        "properties": {
+                            "bar": {
+                                "$ref": "b"
+                            }
+                        }
+                    },
+                    "b": {
+                        "$id": "b",
+                        "type": "string"
+                    }
+                }
+            },
+            "tests": [
+                {
+                    "description": "a string is valid",
+                    "data": {
+                        "foo": {
+                            "bar": "a"
+                        }
+                    },
+                    "valid": true
+                },
+                {
+                    "description": "an integer is invalid",
+                    "data": {
+                        "foo": {
+                            "bar": 1
+                        }
+                    },
+                    "valid": false
+                }
+            ]
+        },
+        {
+            "description": "embedded schema with a definition at its own location",
+            "compatibility": "6",
+            "schema": {
+                "properties": {
+                    "foo": {
+                        "$ref": "http://example.com/embedded"
+                    },
+                    "bar": {
+                        "$ref": "#/definitions/item"
+                    }
+                },
+                "definitions": {
+                    "item": {
+                        "$id": "http://example.com/embedded",
+                        "properties": {
+                            "n": {
+                                "type": "integer"
+                            },
+                            "sub": {
+                                "$ref": "#/definitions/item"
+                            }
+                        },
+                        "definitions": {
+                            "item": {
+                                "properties": {
+                                    "n": {
+                                        "type": "string"
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            "tests": [
+                {
+                    "description": "embedded schema found by its identifier accepts an integer",
+                    "data": {
+                        "foo": {
+                            "n": 1
+                        }
+                    },
+                    "valid": true
+                },
+                {
+                    "description": "embedded schema found by its identifier rejects a string",
+                    "data": {
+                        "foo": {
+                            "n": "a"
+                        }
+                    },
+                    "valid": false
+                },
+                {
+                    "description": "embedded schema found by its location accepts an integer",
+                    "data": {
+                        "bar": {
+                            "n": 1
+                        }
+                    },
+                    "valid": true
+                },
+                {
+                    "description": "embedded schema found by its location rejects a string",
+                    "data": {
+                        "bar": {
+                            "n": "a"
+                        }
+                    },
+                    "valid": false
+                },
+                {
+                    "description": "the definition accepts a string",
+                    "data": {
+                        "foo": {
+                            "sub": {
+                                "n": "a"
+                            }
+                        }
+                    },
+                    "valid": true
+                },
+                {
+                    "description": "the definition rejects an integer",
+                    "data": {
+                        "foo": {
+                            "sub": {
+                                "n": 1
+                            }
+                        }
+                    },
+                    "valid": false
+                }
+            ]
+        }
+    ]
+}
