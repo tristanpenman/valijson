@@ -36,6 +36,14 @@ cd ../tests/fuzzing
 	-I/src/valijson/include \
 	uri_fuzzer.cpp -o "${OUT}/uri_fuzzer"
 
+# shellcheck disable=SC2086
+"$CXX" $CXXFLAGS "$LIB_FUZZING_ENGINE" \
+    -DVALIJSON_USE_EXCEPTIONS=1 \
+	-I/src/valijson/thirdparty/rapidjson/include \
+	-I/src/valijson/include \
+	format_fuzzer.cpp -o "${OUT}/format_fuzzer"
+cp format_fuzzer.dict "${OUT}/format_fuzzer.dict"
+
 mkdir seed_corpus
 
 find "${SRC}/valijson/thirdparty/JSON-Schema-Test-Suite/validation/tests" -name "*.json" | while read file; do
