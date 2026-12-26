@@ -1,0 +1,210 @@
+{
+    "tests": [
+        {
+            "description": "relative $id with a directory at the root",
+            "compatibility": "6",
+            "schema": {
+                "$id": "schemas/root.json",
+                "properties": {
+                    "foo": {
+                        "$ref": "other.json"
+                    },
+                    "bar": {
+                        "$ref": "#/definitions/bar"
+                    }
+                },
+                "definitions": {
+                    "other": {
+                        "$id": "other.json",
+                        "type": "string"
+                    },
+                    "bar": {
+                        "allOf": [
+                            {
+                                "$ref": "other.json"
+                            }
+                        ]
+                    }
+                }
+            },
+            "tests": [
+                {
+                    "description": "reference to an embedded schema accepts a string",
+                    "data": {
+                        "foo": "a"
+                    },
+                    "valid": true
+                },
+                {
+                    "description": "reference to an embedded schema rejects an integer",
+                    "data": {
+                        "foo": 1
+                    },
+                    "valid": false
+                },
+                {
+                    "description": "reference through a definition accepts a string",
+                    "data": {
+                        "bar": "a"
+                    },
+                    "valid": true
+                },
+                {
+                    "description": "reference through a definition rejects an integer",
+                    "data": {
+                        "bar": 1
+                    },
+                    "valid": false
+                }
+            ]
+        },
+        {
+            "description": "reference to the root of an embedded schema",
+            "compatibility": "6",
+            "schema": {
+                "$id": "http://example.com/root",
+                "required": [
+                    "foo"
+                ],
+                "properties": {
+                    "bar": {
+                        "$ref": "embedded#/definitions/a"
+                    }
+                },
+                "definitions": {
+                    "embedded": {
+                        "$id": "embedded",
+                        "type": "object",
+                        "definitions": {
+                            "a": {
+                                "properties": {
+                                    "self": {
+                                        "$ref": "#"
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            "tests": [
+                {
+                    "description": "an object matches the embedded schema",
+                    "data": {
+                        "foo": 1,
+                        "bar": {
+                            "self": {}
+                        }
+                    },
+                    "valid": true
+                },
+                {
+                    "description": "an integer does not match the embedded schema",
+                    "data": {
+                        "foo": 1,
+                        "bar": {
+                            "self": 1
+                        }
+                    },
+                    "valid": false
+                }
+            ]
+        },
+        {
+            "description": "reference to the root of an embedded schema, in a schema without $id",
+            "compatibility": "6",
+            "schema": {
+                "type": "object",
+                "properties": {
+                    "a": {
+                        "$ref": "#"
+                    },
+                    "b": {
+                        "$ref": "http://example.com/embedded#/definitions/a"
+                    }
+                },
+                "definitions": {
+                    "embedded": {
+                        "$id": "http://example.com/embedded",
+                        "type": "integer",
+                        "definitions": {
+                            "a": {
+                                "properties": {
+                                    "self": {
+                                        "$ref": "#"
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            "tests": [
+                {
+                    "description": "an integer matches the embedded schema",
+                    "data": {
+                        "b": {
+                            "self": 1
+                        }
+                    },
+                    "valid": true
+                },
+                {
+                    "description": "an object does not match the embedded schema",
+                    "data": {
+                        "b": {
+                            "self": {}
+                        }
+                    },
+                    "valid": false
+                }
+            ]
+        },
+        {
+            "description": "percent-encoded reference to a schema that contains a relative $id",
+            "compatibility": "6",
+            "schema": {
+                "allOf": [
+                    {
+                        "$ref": "#/definitions/x%20y"
+                    }
+                ],
+                "definitions": {
+                    "x y": {
+                        "type": "object",
+                        "properties": {
+                            "p": {
+                                "$id": "c/d",
+                                "allOf": [
+                                    {
+                                        "$ref": "#/definitions/x%20y"
+                                    }
+                                ]
+                            }
+                        }
+                    }
+                }
+            },
+            "tests": [
+                {
+                    "description": "nested objects are valid",
+                    "data": {
+                        "p": {
+                            "p": {}
+                        }
+                    },
+                    "valid": true
+                },
+                {
+                    "description": "a nested integer is invalid",
+                    "data": {
+                        "p": {
+                            "p": 1
+                        }
+                    },
+                    "valid": false
+                }
+            ]
+        }
+    ]
+}

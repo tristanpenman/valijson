@@ -398,6 +398,19 @@ TEST_F(TestJsonPointer, CircularReferencesFromRootReference)
         R"({"$ref": "http://a.example/a.json"})",
         // Cycle across remote documents, reached from a subschema
         R"({"properties": {"foo": {"$ref": "http://a.example/a.json"}}})",
+        // Cycle within a document with a relative $id that contains a directory,
+        // reached from the root
+        R"({
+            "$id": "a/root.json",
+            "$ref": "#/foo",
+            "foo": {"$ref": "#/foo"}
+        })",
+        // The same cycle, reached from a subschema
+        R"({
+            "$id": "a/root.json",
+            "allOf": [{"$ref": "#/foo"}],
+            "foo": {"$ref": "#/foo"}
+        })",
     };
 
     for (const char *json : schemas) {

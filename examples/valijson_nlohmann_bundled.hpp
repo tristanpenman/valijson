@@ -6168,8 +6168,8 @@ public:
 #if VALIJSON_USE_EXCEPTIONS
         try {
 #endif
-            resolveThenPopulateSchema(schema, node, node, schema, std::optional<std::string>(), "", fetchDoc, nullptr,
-                    nullptr, docCache, schemaRegistry, followedReferences);
+            resolveThenPopulateSchema(schema, DocumentRoot<AdapterType>{node, std::nullopt}, node, schema,
+                    std::optional<std::string>(), "", fetchDoc, nullptr, nullptr, docCache, schemaRegistry, followedReferences);
 #if VALIJSON_USE_EXCEPTIONS
         } catch (...) {
             freeDocumentCache<AdapterType>(docCache, freeDoc);
@@ -6193,6 +6193,22 @@ private:
         typedef typename adapters::AdapterTraits<AdapterType>::DocumentType DocumentType;
 
         typedef std::map<std::string, const DocumentType*> Type;
+    };
+
+    /**
+     * @brief  Root node of a document, or of a schema with an identifier, from
+     *         which JSON References are resolved
+     */
+    template<typename AdapterType>
+    struct DocumentRoot
+    {
+        AdapterType node;
+
+        /// Resolution scope of the node, which does not take into account the
+        /// identifier of the node itself. When searching from this node, this
+        /// scope has to be used, rather than the scope of the reference that
+        /// is being resolved, as identifiers may be relative to it.
+        std::optional<std::string> scope;
     };
 
     /// JSON References that have been followed while resolving a chain of
@@ -6426,6 +6442,24 @@ private:
         return internal::uri::resolveRelativeUri(*currentScope, id);
     }
 
+    /**
+     * @brief  Return the identifier of a node, if it has one
+     */
+    template<typename AdapterType>
+    std::optional<std::string> findId(const AdapterType &node) const
+    {
+        if (node.isObject()) {
+            const typename AdapterType::Object object = node.asObject();
+            const typename AdapterType::Object::const_iterator itr =
+                    object.find(idKeyword());
+            if (itr != object.end() && itr->second.maybeString()) {
+                return itr->second.asString();
+            }
+        }
+
+        return std::nullopt;
+    }
+
     template<typename AdapterType>
     bool findSchemaById(
             const AdapterType &node,
@@ -6473,52 +6507,68 @@ private:
         return false;
     }
 
+    /**
+     * @brief  Find the schema with a given identifier, starting from the root
+     *         node that a JSON Reference is resolved from
+     *
+     * If there is no base URI for the root node, and it has no identifier, then
+     * it is unspecified what relative identifiers are relative to. If the schema
+     * cannot be found otherwise, they are taken to be relative to the scope of
+     * the reference.
+     */
     template<typename AdapterType>
-    bool findScopeForPath(
-            const AdapterType &node,
+    bool findSchemaById(
+            const DocumentRoot<AdapterType> &rootNode,
             const std::optional<std::string> &currentScope,
-            const std::string &targetPath,
-            const std::string &nodePath,
+            const std::string &targetUri,
+            std::string &foundPath,
             std::optional<std::string> &foundScope) const
     {
-        if (nodePath == targetPath) {
-            foundScope = currentScope;
-            return true;
+        return findSchemaById(rootNode.node, rootNode.scope, targetUri, "",
+                        foundPath, foundScope) ||
+                (!rootNode.scope && currentScope && !findId(rootNode.node) &&
+                        findSchemaById(rootNode.node, currentScope, targetUri,
+                                "", foundPath, foundScope));
+    }
+
+    /**
+     * @brief  Find the resolution scope for the node that a JSON Pointer
+     *         refers to
+     *
+     * The scope takes into account the identifiers of the nodes that contain
+     * the node, starting with the root node, but not the identifier of the
+     * node itself. The reference tokens are resolved one at a time, as they may
+     * be percent-encoded, so that a node can be referred to in several ways.
+     *
+     * @param  rootNode     Node that the JSON Pointer is relative to
+     * @param  jsonPointer  JSON Pointer to an existing node
+     *
+     * @return resolution scope for the node, if there is one
+     */
+    template<typename AdapterType>
+    std::optional<std::string> findScopeForPath(
+            const DocumentRoot<AdapterType> &rootNode,
+            const std::string &jsonPointer) const
+    {
+        std::optional<std::string> scope = rootNode.scope;
+        std::optional<AdapterType> node(rootNode.node);
+        size_t tokenBegin = 0;
+        while (tokenBegin < jsonPointer.size()) {
+            const std::optional<std::string> id = findId(*node);
+            if (id) {
+                scope = resolveId(scope, *id);
+            }
+
+            const size_t tokenEnd = std::min(
+                    jsonPointer.find('/', tokenBegin + 1), jsonPointer.size());
+            const AdapterType child =
+                    internal::json_pointer::resolveJsonPointerStrict(*node,
+                            jsonPointer.substr(tokenBegin, tokenEnd - tokenBegin));
+            node.emplace(child);
+            tokenBegin = tokenEnd;
         }
 
-        std::optional<std::string> updatedScope = currentScope;
-
-        if (node.isObject()) {
-            const typename AdapterType::Object object = node.asObject();
-            const typename AdapterType::Object::const_iterator itr =
-                    object.find(idKeyword());
-            if (itr != object.end() && itr->second.maybeString()) {
-                updatedScope = resolveId(currentScope, itr->second.asString());
-            }
-
-            for (const typename AdapterType::ObjectMember member : object) {
-                const std::string childPath =
-                        nodePath + "/" + escapeJsonPointerToken(member.first);
-                if (findScopeForPath(member.second, updatedScope, targetPath,
-                            childPath, foundScope)) {
-                    return true;
-                }
-            }
-        } else {
-            if (node.maybeArray()) {
-                size_t index = 0;
-                for (const AdapterType item : node.asArray()) {
-                    const std::string childPath = nodePath + "/" +
-                            std::to_string(index++);
-                    if (findScopeForPath(item, updatedScope, targetPath,
-                                childPath, foundScope)) {
-                        return true;
-                    }
-                }
-            }
-        }
-
-        return false;
+        return scope;
     }
 
     /**
@@ -6603,7 +6653,7 @@ private:
     template<typename AdapterType>
     const Subschema * makeOrReuseSchema(
         Schema &rootSchema,
-        const AdapterType &rootNode,
+        const DocumentRoot<AdapterType> &rootNode,
         const AdapterType &node,
         const std::optional<std::string> currentScope,
         const std::string &nodePath,
@@ -6620,8 +6670,12 @@ private:
         if (!extractJsonReference(node, jsonRef)) {
 
             // Construct a key that we can use to search the schema registry for
-            // a schema corresponding to the current node
-            const std::string schemaRegistryKey = currentScope ? (*currentScope + nodePath) : nodePath;
+            // a schema corresponding to the current node. A root node with an
+            // identifier is identified by it, as the current scope belongs to
+            // the document that contains the node.
+            const std::optional<std::string> id = nodePath.empty() ? findId(node) : std::nullopt;
+            const std::optional<std::string> keyScope = id ? resolveId(currentScope, *id) : currentScope;
+            const std::string schemaRegistryKey = keyScope ? (*keyScope + nodePath) : nodePath;
 
             // Retrieve an existing schema from the registry if possible
             const Subschema *registeredPtr = querySchemaRegistry(schemaRegistry, schemaRegistryKey);
@@ -6674,10 +6728,10 @@ private:
             std::string registeredPath;
             std::optional<std::string> registeredScope;
             if (findSchemaById(rootNode, currentScope, idRef,
-                        "", registeredPath, registeredScope)) {
+                        registeredPath, registeredScope)) {
                 const AdapterType registeredRoot =
                         internal::json_pointer::resolveJsonPointerStrict(
-                                rootNode, registeredPath);
+                                rootNode.node, registeredPath);
 
                 const Subschema *registeredPtr = querySchemaRegistry(schemaRegistry, idRef);
                 if (registeredPtr) {
@@ -6689,8 +6743,8 @@ private:
                 newRegistryKeys.push_back(idRef);
                 updateSchemaRegistry(schemaRegistry, newRegistryKeys, subschema);
 
-                populateSchema(rootSchema, registeredRoot, registeredRoot,
-                        *subschema, registeredScope, "", fetchDoc,
+                populateSchema(rootSchema, DocumentRoot<AdapterType>{registeredRoot, registeredScope},
+                        registeredRoot, *subschema, registeredScope, "", fetchDoc,
                         parentSubschema, ownName, docCache, schemaRegistry);
 
                 return subschema;
@@ -6717,10 +6771,10 @@ private:
             std::string registeredPath;
             std::optional<std::string> registeredScope;
             if (findSchemaById(rootNode, currentScope, *actualDocumentUri,
-                        "", registeredPath, registeredScope)) {
+                        registeredPath, registeredScope)) {
                 const AdapterType registeredRoot =
                         internal::json_pointer::resolveJsonPointerStrict(
-                                rootNode, registeredPath);
+                                rootNode.node, registeredPath);
                 const AdapterType referencedAdapter = actualJsonPointer.empty()
                         ? registeredRoot
                         : internal::json_pointer::resolveJsonPointerStrict(
@@ -6728,16 +6782,17 @@ private:
 
                 std::optional<std::string> referencedScope = registeredScope;
                 if (!actualJsonPointer.empty()) {
-                    findScopeForPath(registeredRoot, registeredScope,
-                            actualJsonPointer, "", referencedScope);
+                    referencedScope = findScopeForPath(
+                            DocumentRoot<AdapterType>{registeredRoot, registeredScope},
+                            actualJsonPointer);
                 }
 
                 const Subschema *subschema = rootSchema.createSubschema();
                 newRegistryKeys.push_back(queryKey);
                 updateSchemaRegistry(schemaRegistry, newRegistryKeys, subschema);
 
-                populateSchema(rootSchema, registeredRoot, referencedAdapter,
-                        *subschema, referencedScope, actualJsonPointer,
+                populateSchema(rootSchema, DocumentRoot<AdapterType>{registeredRoot, registeredScope},
+                        referencedAdapter, *subschema, referencedScope, actualJsonPointer,
                         fetchDoc, parentSubschema, ownName, docCache,
                         schemaRegistry);
 
@@ -6758,8 +6813,8 @@ private:
 
             // Populate the schema, starting from the referenced node, with
             // nested JSON References resolved relative to the new root node
-            return makeOrReuseSchema(rootSchema, newRootNode, referencedAdapter,
-                    actualDocumentUri, actualJsonPointer, fetchDoc, parentSubschema,
+            return makeOrReuseSchema(rootSchema, DocumentRoot<AdapterType>{newRootNode, actualDocumentUri},
+                    referencedAdapter, actualDocumentUri, actualJsonPointer, fetchDoc, parentSubschema,
                     ownName, docCache, schemaRegistry, newRegistryKeys);
 
         }
@@ -6768,13 +6823,12 @@ private:
         // current document
         const AdapterType &referencedAdapter =
                 internal::json_pointer::resolveJsonPointerStrict(
-                        rootNode, actualJsonPointer);
+                        rootNode.node, actualJsonPointer);
 
         newRegistryKeys.push_back(queryKey);
 
-        std::optional<std::string> referencedScope = currentScope;
-        findScopeForPath(rootNode, currentScope, actualJsonPointer, "",
-                referencedScope);
+        const std::optional<std::string> referencedScope =
+                findScopeForPath(rootNode, actualJsonPointer);
 
         // Populate the schema, starting from the referenced node, with
         // nested JSON References resolved relative to the new root node
@@ -6814,7 +6868,7 @@ private:
     template<typename AdapterType>
     const Subschema * makeOrReuseSchema(
         Schema &rootSchema,
-        const AdapterType &rootNode,
+        const DocumentRoot<AdapterType> &rootNode,
         const AdapterType &node,
         const std::optional<std::string> currentScope,
         const std::string &nodePath,
@@ -6860,7 +6914,7 @@ private:
     template<typename AdapterType>
     void populateSchema(
         Schema &rootSchema,
-        const AdapterType &rootNode,
+        const DocumentRoot<AdapterType> &rootNode,
         const AdapterType &node,
         const Subschema &subschema,
         const std::optional<std::string>& currentScope,
@@ -7301,7 +7355,7 @@ private:
     template<typename AdapterType>
     void resolveThenPopulateSchema(
         Schema &rootSchema,
-        const AdapterType &rootNode,
+        const DocumentRoot<AdapterType> &rootNode,
         const AdapterType &node,
         const Subschema &subschema,
         const std::optional<std::string> currentScope,
@@ -7348,12 +7402,12 @@ private:
             std::string registeredPath;
             std::optional<std::string> registeredScope;
             if (findSchemaById(rootNode, currentScope, idRef,
-                        "", registeredPath, registeredScope)) {
+                        registeredPath, registeredScope)) {
                 const AdapterType registeredRoot =
                         internal::json_pointer::resolveJsonPointerStrict(
-                                rootNode, registeredPath);
+                                rootNode.node, registeredPath);
 
-                resolveThenPopulateSchema(rootSchema, registeredRoot,
+                resolveThenPopulateSchema(rootSchema, DocumentRoot<AdapterType>{registeredRoot, registeredScope},
                         registeredRoot, subschema, registeredScope,
                         "", fetchDoc, parentSchema, ownName,
                         docCache, schemaRegistry, followedReferences);
@@ -7365,16 +7419,16 @@ private:
             std::string registeredPath;
             std::optional<std::string> registeredScope;
             if (findSchemaById(rootNode, currentScope, *actualDocumentUri,
-                        "", registeredPath, registeredScope)) {
+                        registeredPath, registeredScope)) {
                 const AdapterType registeredRoot =
                         internal::json_pointer::resolveJsonPointerStrict(
-                                rootNode, registeredPath);
+                                rootNode.node, registeredPath);
                 const AdapterType referencedAdapter = actualJsonPointer.empty()
                         ? registeredRoot
                         : internal::json_pointer::resolveJsonPointerStrict(
                                 registeredRoot, actualJsonPointer);
 
-                resolveThenPopulateSchema(rootSchema, registeredRoot,
+                resolveThenPopulateSchema(rootSchema, DocumentRoot<AdapterType>{registeredRoot, registeredScope},
                         referencedAdapter, subschema, registeredScope,
                         actualJsonPointer, fetchDoc,
                         parentSchema, ownName, docCache, schemaRegistry,
@@ -7391,18 +7445,17 @@ private:
             const AdapterType &referencedAdapter =
                 internal::json_pointer::resolveJsonPointerStrict(newRootNode, actualJsonPointer);
 
-            resolveThenPopulateSchema(rootSchema, newRootNode, referencedAdapter,
-                    subschema, actualDocumentUri, actualJsonPointer, fetchDoc,
+            resolveThenPopulateSchema(rootSchema, DocumentRoot<AdapterType>{newRootNode, actualDocumentUri},
+                    referencedAdapter, subschema, actualDocumentUri, actualJsonPointer, fetchDoc,
                     parentSchema, ownName, docCache, schemaRegistry,
                     followedReferences);
 
         } else if (!actualJsonPointer.empty()) {
             const AdapterType &referencedAdapter =
-                    internal::json_pointer::resolveJsonPointerStrict(rootNode, actualJsonPointer);
+                    internal::json_pointer::resolveJsonPointerStrict(rootNode.node, actualJsonPointer);
 
-            std::optional<std::string> referencedScope = currentScope;
-            findScopeForPath(rootNode, currentScope, actualJsonPointer, "",
-                    referencedScope);
+            const std::optional<std::string> referencedScope =
+                    findScopeForPath(rootNode, actualJsonPointer);
 
             resolveThenPopulateSchema(rootSchema, rootNode, referencedAdapter,
                     subschema, referencedScope, actualJsonPointer, fetchDoc,
@@ -7434,7 +7487,7 @@ private:
     template<typename AdapterType>
     constraints::AllOfConstraint makeAllOfConstraint(
         Schema &rootSchema,
-        const AdapterType &rootNode,
+        const DocumentRoot<AdapterType> &rootNode,
         const AdapterType &node,
         const std::optional<std::string> currentScope,
         const std::string &nodePath,
@@ -7475,7 +7528,7 @@ private:
     template<typename AdapterType>
     constraints::AllOfConstraint makeExtendsConstraint(
         Schema &rootSchema,
-        const AdapterType &rootNode,
+        const DocumentRoot<AdapterType> &rootNode,
         const AdapterType &node,
         const std::optional<std::string> currentScope,
         const std::string &nodePath,
@@ -7535,7 +7588,7 @@ private:
     template<typename AdapterType>
     constraints::AnyOfConstraint makeAnyOfConstraint(
         Schema &rootSchema,
-        const AdapterType &rootNode,
+        const DocumentRoot<AdapterType> &rootNode,
         const AdapterType &node,
         const std::optional<std::string> currentScope,
         const std::string &nodePath,
@@ -7598,7 +7651,7 @@ private:
     template<typename AdapterType>
     constraints::ConditionalConstraint makeConditionalConstraint(
         Schema &rootSchema,
-        const AdapterType &rootNode,
+        const DocumentRoot<AdapterType> &rootNode,
         const AdapterType &ifNode,
         const AdapterType *thenNode,
         const AdapterType *elseNode,
@@ -7675,7 +7728,7 @@ private:
     template<typename AdapterType>
     constraints::ContainsConstraint makeContainsConstraint(
         Schema &rootSchema,
-        const AdapterType &rootNode,
+        const DocumentRoot<AdapterType> &rootNode,
         const AdapterType &contains,
         const std::optional<std::string> currentScope,
         const std::string &containsPath,
@@ -7743,7 +7796,7 @@ private:
     template<typename AdapterType>
     constraints::DependenciesConstraint makeDependenciesConstraint(
         Schema &rootSchema,
-        const AdapterType &rootNode,
+        const DocumentRoot<AdapterType> &rootNode,
         const AdapterType &node,
         const std::optional<std::string> currentScope,
         const std::string &nodePath,
@@ -7896,7 +7949,7 @@ private:
     template<typename AdapterType>
     constraints::LinearItemsConstraint makeLinearItemsConstraint(
         Schema &rootSchema,
-        const AdapterType &rootNode,
+        const DocumentRoot<AdapterType> &rootNode,
         const AdapterType *items,
         const AdapterType *additionalItems,
         const std::optional<std::string> currentScope,
@@ -7993,7 +8046,7 @@ private:
     template<typename AdapterType>
     constraints::SingularItemsConstraint makeSingularItemsConstraint(
         Schema &rootSchema,
-        const AdapterType &rootNode,
+        const DocumentRoot<AdapterType> &rootNode,
         const AdapterType &items,
         const std::optional<std::string> currentScope,
         const std::string &itemsPath,
@@ -8348,7 +8401,7 @@ private:
     template<typename AdapterType>
     constraints::NotConstraint makeNotConstraint(
         Schema &rootSchema,
-        const AdapterType &rootNode,
+        const DocumentRoot<AdapterType> &rootNode,
         const AdapterType &node,
         const std::optional<std::string> currentScope,
         const std::string &nodePath,
@@ -8388,7 +8441,7 @@ private:
     template<typename AdapterType>
     constraints::OneOfConstraint makeOneOfConstraint(
         Schema &rootSchema,
-        const AdapterType &rootNode,
+        const DocumentRoot<AdapterType> &rootNode,
         const AdapterType &node,
         const std::optional<std::string> currentScope,
         const std::string &nodePath,
@@ -8468,7 +8521,7 @@ private:
     template<typename AdapterType>
     constraints::PropertiesConstraint makePropertiesConstraint(
         Schema &rootSchema,
-        const AdapterType &rootNode,
+        const DocumentRoot<AdapterType> &rootNode,
         const AdapterType *properties,
         const AdapterType *patternProperties,
         const AdapterType *additionalProperties,
@@ -8551,7 +8604,7 @@ private:
     template<typename AdapterType>
     constraints::PropertyNamesConstraint makePropertyNamesConstraint(
         Schema &rootSchema,
-        const AdapterType &rootNode,
+        const DocumentRoot<AdapterType> &rootNode,
         const AdapterType &currentNode,
         const std::optional<std::string> currentScope,
         const std::string &nodePath,
@@ -8644,7 +8697,7 @@ private:
     template<typename AdapterType>
     constraints::TypeConstraint makeTypeConstraint(
         Schema &rootSchema,
-        const AdapterType &rootNode,
+        const DocumentRoot<AdapterType> &rootNode,
         const AdapterType &node,
         const std::optional<std::string> currentScope,
         const std::string &nodePath,
