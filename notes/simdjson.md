@@ -24,3 +24,8 @@ Keep the existing floating-point accessors for callers that request a double. Ex
 - Regenerate the nlohmann bundled header after changing shared adapter code. Confirm the full test suite still passes. [simdjson adapter tests](../tests/test_simdjson_adapter.cpp#L415)
 
 The README already describes the conversion to double. While the limitation remains, the documentation should also name the affected equality keywords. [README](../README.md#L500)
+
+## OSS-Fuzz reports
+
+- [OSS-Fuzz issue 600397387](https://issues.oss-fuzz.com/issues/600397387)
+- [OSS-Fuzz issue 600518824](https://issues.oss-fuzz.com/issues/600518824)
