@@ -271,6 +271,8 @@ constexpr KnownFailure kKnownFailures[] = {
     // The Draft 3 'time' format does not have a time offset, but validation
     // requires one by default
     { 3, "format-time.json", "validation of time strings (hh:mm:ss)", "a valid time string" },
+    { 3, "format-time.json", "validation of time strings (hh:mm:ss)", "midnight with padded components" },
+    { 3, "format-time.json", "validation of time strings (hh:mm:ss)", "last second of the day with padded components" },
 
     // Formats that are not supported
     { 7, "format-idn-email.json", nullptr, nullptr },
