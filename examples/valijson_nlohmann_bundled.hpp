@@ -6780,19 +6780,16 @@ private:
                         : internal::json_pointer::resolveJsonPointerStrict(
                                 registeredRoot, actualJsonPointer);
 
-                std::optional<std::string> referencedScope = registeredScope;
-                if (!actualJsonPointer.empty()) {
-                    referencedScope = findScopeForPath(
-                            DocumentRoot<AdapterType>{registeredRoot, registeredScope},
-                            actualJsonPointer);
-                }
+                const DocumentRoot<AdapterType> newRoot{registeredRoot, registeredScope};
+                const std::optional<std::string> referencedScope =
+                        findScopeForPath(newRoot, actualJsonPointer);
 
                 const Subschema *subschema = rootSchema.createSubschema();
                 newRegistryKeys.push_back(queryKey);
                 updateSchemaRegistry(schemaRegistry, newRegistryKeys, subschema);
 
-                populateSchema(rootSchema, DocumentRoot<AdapterType>{registeredRoot, registeredScope},
-                        referencedAdapter, *subschema, referencedScope, actualJsonPointer,
+                populateSchema(rootSchema, newRoot, referencedAdapter,
+                        *subschema, referencedScope, actualJsonPointer,
                         fetchDoc, parentSubschema, ownName, docCache,
                         schemaRegistry);
 
@@ -6811,10 +6808,14 @@ private:
 
             newRegistryKeys.push_back(queryKey);
 
+            const DocumentRoot<AdapterType> newRoot{newRootNode, actualDocumentUri};
+            const std::optional<std::string> referencedScope =
+                    findScopeForPath(newRoot, actualJsonPointer);
+
             // Populate the schema, starting from the referenced node, with
             // nested JSON References resolved relative to the new root node
-            return makeOrReuseSchema(rootSchema, DocumentRoot<AdapterType>{newRootNode, actualDocumentUri},
-                    referencedAdapter, actualDocumentUri, actualJsonPointer, fetchDoc, parentSubschema,
+            return makeOrReuseSchema(rootSchema, newRoot, referencedAdapter,
+                    referencedScope, actualJsonPointer, fetchDoc, parentSubschema,
                     ownName, docCache, schemaRegistry, newRegistryKeys);
 
         }
@@ -7428,9 +7429,12 @@ private:
                         : internal::json_pointer::resolveJsonPointerStrict(
                                 registeredRoot, actualJsonPointer);
 
-                resolveThenPopulateSchema(rootSchema, DocumentRoot<AdapterType>{registeredRoot, registeredScope},
-                        referencedAdapter, subschema, registeredScope,
-                        actualJsonPointer, fetchDoc,
+                const DocumentRoot<AdapterType> newRoot{registeredRoot, registeredScope};
+                const std::optional<std::string> referencedScope =
+                        findScopeForPath(newRoot, actualJsonPointer);
+
+                resolveThenPopulateSchema(rootSchema, newRoot, referencedAdapter,
+                        subschema, referencedScope, actualJsonPointer, fetchDoc,
                         parentSchema, ownName, docCache, schemaRegistry,
                         followedReferences);
                 return;
@@ -7445,8 +7449,12 @@ private:
             const AdapterType &referencedAdapter =
                 internal::json_pointer::resolveJsonPointerStrict(newRootNode, actualJsonPointer);
 
-            resolveThenPopulateSchema(rootSchema, DocumentRoot<AdapterType>{newRootNode, actualDocumentUri},
-                    referencedAdapter, subschema, actualDocumentUri, actualJsonPointer, fetchDoc,
+            const DocumentRoot<AdapterType> newRoot{newRootNode, actualDocumentUri};
+            const std::optional<std::string> referencedScope =
+                    findScopeForPath(newRoot, actualJsonPointer);
+
+            resolveThenPopulateSchema(rootSchema, newRoot, referencedAdapter,
+                    subschema, referencedScope, actualJsonPointer, fetchDoc,
                     parentSchema, ownName, docCache, schemaRegistry,
                     followedReferences);
 

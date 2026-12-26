@@ -205,6 +205,133 @@
                     "valid": false
                 }
             ]
+        },
+        {
+            "description": "reference from the root to a definition in an embedded schema",
+            "compatibility": "6",
+            "schema": {
+                "$ref": "http://example.com/embedded#/definitions/a",
+                "definitions": {
+                    "embedded": {
+                        "$id": "http://example.com/embedded",
+                        "definitions": {
+                            "a": {
+                                "properties": {
+                                    "foo": {
+                                        "$ref": "other"
+                                    }
+                                }
+                            },
+                            "other": {
+                                "$id": "other",
+                                "type": "string"
+                            }
+                        }
+                    }
+                }
+            },
+            "tests": [
+                {
+                    "description": "a string is valid",
+                    "data": {
+                        "foo": "a"
+                    },
+                    "valid": true
+                },
+                {
+                    "description": "an integer is invalid",
+                    "data": {
+                        "foo": 1
+                    },
+                    "valid": false
+                }
+            ]
+        },
+        {
+            "description": "reference from the root to a definition in a fetched document with a different $id",
+            "compatibility": "6",
+            "schema": {
+                "$ref": "http://example.com/fetched#/definitions/a"
+            },
+            "externalSchemas": {
+                "http://example.com/fetched": {
+                    "$id": "http://example.org/schemas/root",
+                    "definitions": {
+                        "a": {
+                            "properties": {
+                                "foo": {
+                                    "$ref": "other"
+                                }
+                            }
+                        },
+                        "other": {
+                            "$id": "other",
+                            "type": "string"
+                        }
+                    }
+                }
+            },
+            "tests": [
+                {
+                    "description": "a string is valid",
+                    "data": {
+                        "foo": "a"
+                    },
+                    "valid": true
+                },
+                {
+                    "description": "an integer is invalid",
+                    "data": {
+                        "foo": 1
+                    },
+                    "valid": false
+                }
+            ]
+        },
+        {
+            "description": "reference from a subschema to a definition in a fetched document with a different $id",
+            "compatibility": "6",
+            "schema": {
+                "allOf": [
+                    {
+                        "$ref": "http://example.com/fetched#/definitions/a"
+                    }
+                ]
+            },
+            "externalSchemas": {
+                "http://example.com/fetched": {
+                    "$id": "http://example.org/schemas/root",
+                    "definitions": {
+                        "a": {
+                            "properties": {
+                                "foo": {
+                                    "$ref": "other"
+                                }
+                            }
+                        },
+                        "other": {
+                            "$id": "other",
+                            "type": "string"
+                        }
+                    }
+                }
+            },
+            "tests": [
+                {
+                    "description": "a string is valid",
+                    "data": {
+                        "foo": "a"
+                    },
+                    "valid": true
+                },
+                {
+                    "description": "an integer is invalid",
+                    "data": {
+                        "foo": 1
+                    },
+                    "valid": false
+                }
+            ]
         }
     ]
 }
