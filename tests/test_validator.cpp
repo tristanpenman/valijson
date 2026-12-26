@@ -295,12 +295,6 @@ constexpr KnownFailure kKnownFailures[] = {
     // decoded to check them against the rules of IDNA2008
     { 7, "format-hostname.json", "validation of A-label (punycode) host names", nullptr },
 
-    // Plain-name fragments are not resolved in remote documents
-    { 3, "anchor-legacy.json", "anchor within remote ref (id)", nullptr },
-    { 4, "anchor-legacy.json", "anchor within remote ref (id)", nullptr },
-    { 6, "anchor-legacy.json", "anchor within remote ref", nullptr },
-    { 7, "anchor-legacy.json", "anchor within remote ref", nullptr },
-
     // Regular expressions are evaluated by std::regex, which does not
     // implement ECMA 262 with Unicode semantics
     { 3, "optional/ecmascript-regex.json", "ECMA 262 \\D matches everything but ascii digits", "NKO DIGIT ZERO (as \\u escape) matches" },

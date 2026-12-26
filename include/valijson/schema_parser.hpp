@@ -905,6 +905,16 @@ private:
         const Resource<AdapterType> document{node, uri, ""};
         const ReferenceTarget<AdapterType> documentTarget{
                 DocumentRoot<AdapterType>{document, uri, document}, node, uri, ""};
+        if (!jsonPointer.empty() && jsonPointer[0] != '/') {
+            const std::string id = uri + "#" + jsonPointer;
+            const std::optional<ReferenceTarget<AdapterType>> target =
+                    findSchemaById(documentTarget.rootNode, documentTarget.scope, id);
+            if (!target) {
+                throwRuntimeError("Cannot resolve reference \"" + id + "\".");
+            }
+            return *target;
+        }
+
         return followJsonPointer(documentTarget, jsonPointer);
     }
 
