@@ -228,6 +228,8 @@ const std::vector<const char *> kLocalTestFiles = {
     "draft6-draft7-features.json",
     "embedded-schema-root.json",
     "id-anchor-base-uri.json",
+    "percent-sign-in-property-name.json",
+    "ref-to-ref-via-id.json",
     "schema-aware-id-lookup.json",
     "integer-multiple-of.json",
     "relative-id.json",
