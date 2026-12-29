@@ -1,13 +1,20 @@
+#include <stdexcept>
 #include <string>
 
 #include <gtest/gtest.h>
 
+#include <valijson/adapters/rapidjson_adapter.hpp>
 #include <valijson/constraints/concrete_constraints.hpp>
 #include <valijson/internal/infinite_loop.hpp>
 #include <valijson/schema.hpp>
+#include <valijson/schema_parser.hpp>
+#include <valijson/validator.hpp>
 
 using valijson::Schema;
+using valijson::SchemaParser;
 using valijson::Subschema;
+using valijson::Validator;
+using valijson::adapters::RapidJsonAdapter;
 using valijson::internal::containsInfiniteLoop;
 using namespace valijson::constraints;
 
@@ -25,6 +32,17 @@ PropertiesConstraint properties(const Subschema *subschema)
     PropertiesConstraint constraint;
     constraint.addPropertySubschema("foo", subschema);
     return constraint;
+}
+
+/// Subschema that is applied to the same value as itself, as in
+/// {"definitions": {"a": {"not": {"$ref": "#/definitions/a"}}}}
+const Subschema * createLoop(Schema &schema)
+{
+    const Subschema *a = schema.createSubschema();
+    NotConstraint constraint;
+    constraint.setSubschema(a);
+    schema.addConstraintToSubschema(constraint, a);
+    return a;
 }
 
 } // namespace
@@ -126,6 +144,59 @@ TEST(TestInfiniteLoop, DetectsCyclesBeneathOtherValues)
     EXPECT_TRUE(containsInfiniteLoop(schema));
 }
 
+TEST(TestInfiniteLoop, DetectsCyclesBeneathEachConstraintOnOtherValues)
+{
+    {
+        Schema schema;
+        PropertiesConstraint constraint;
+        constraint.addPatternPropertySubschema("^foo", createLoop(schema));
+        schema.addConstraint(constraint);
+        EXPECT_TRUE(containsInfiniteLoop(schema)) << "patternProperties";
+    }
+    {
+        Schema schema;
+        PropertiesConstraint constraint;
+        constraint.setAdditionalPropertiesSubschema(createLoop(schema));
+        schema.addConstraint(constraint);
+        EXPECT_TRUE(containsInfiniteLoop(schema)) << "additionalProperties";
+    }
+    {
+        Schema schema;
+        SingularItemsConstraint constraint;
+        constraint.setItemsSubschema(createLoop(schema));
+        schema.addConstraint(constraint);
+        EXPECT_TRUE(containsInfiniteLoop(schema)) << "items";
+    }
+    {
+        Schema schema;
+        LinearItemsConstraint constraint;
+        constraint.addItemSubschema(createLoop(schema));
+        schema.addConstraint(constraint);
+        EXPECT_TRUE(containsInfiniteLoop(schema)) << "items (array)";
+    }
+    {
+        Schema schema;
+        LinearItemsConstraint constraint;
+        constraint.setAdditionalItemsSubschema(createLoop(schema));
+        schema.addConstraint(constraint);
+        EXPECT_TRUE(containsInfiniteLoop(schema)) << "additionalItems";
+    }
+    {
+        Schema schema;
+        ContainsConstraint constraint;
+        constraint.setSubschema(createLoop(schema));
+        schema.addConstraint(constraint);
+        EXPECT_TRUE(containsInfiniteLoop(schema)) << "contains";
+    }
+    {
+        Schema schema;
+        PropertyNamesConstraint constraint;
+        constraint.setSubschema(createLoop(schema));
+        schema.addConstraint(constraint);
+        EXPECT_TRUE(containsInfiniteLoop(schema)) << "propertyNames";
+    }
+}
+
 TEST(TestInfiniteLoop, AllowsRecursionIntoOtherValues)
 {
     {
@@ -133,6 +204,14 @@ TEST(TestInfiniteLoop, AllowsRecursionIntoOtherValues)
         Schema schema;
         schema.addConstraint(properties(&schema));
         EXPECT_FALSE(containsInfiniteLoop(schema)) << "properties";
+    }
+    {
+        // {"patternProperties": {"^foo": {"$ref": "#"}}}
+        Schema schema;
+        PropertiesConstraint constraint;
+        constraint.addPatternPropertySubschema("^foo", &schema);
+        schema.addConstraint(constraint);
+        EXPECT_FALSE(containsInfiniteLoop(schema)) << "patternProperties";
     }
     {
         // {"additionalProperties": {"$ref": "#"}}
@@ -197,3 +276,65 @@ TEST(TestInfiniteLoop, AllowsSubschemaAppliedMoreThanOnce)
     schema.addConstraintToSubschema(allOf(c), b);
     EXPECT_FALSE(containsInfiniteLoop(schema));
 }
+
+TEST(TestInfiniteLoop, SchemaParserAllowsRecursiveSchemas)
+{
+    // A linked list of nodes. The definition 'unused' applies itself to the
+    // same value, but is never applied.
+    rapidjson::Document document;
+    document.Parse(R"({
+        "allOf": [{"$ref": "#/definitions/node"}],
+        "definitions": {
+            "node": {
+                "type": "object",
+                "properties": {
+                    "value": {"type": "integer"},
+                    "next": {"anyOf": [{"type": "null"}, {"$ref": "#/definitions/node"}]}
+                },
+                "required": ["value"]
+            },
+            "unused": {"allOf": [{"$ref": "#/definitions/unused"}]}
+        }
+    })");
+    ASSERT_FALSE(document.HasParseError());
+
+    Schema schema;
+    SchemaParser parser;
+    parser.populateSchema(RapidJsonAdapter(document), schema);
+
+    rapidjson::Document valid;
+    valid.Parse(R"({"value": 1, "next": {"value": 2, "next": null}})");
+    rapidjson::Document invalid;
+    invalid.Parse(R"({"value": 1, "next": {"value": "2", "next": null}})");
+
+    Validator validator;
+    EXPECT_TRUE(validator.validate(schema, RapidJsonAdapter(valid), nullptr));
+    EXPECT_FALSE(validator.validate(schema, RapidJsonAdapter(invalid), nullptr));
+}
+
+#if VALIJSON_USE_EXCEPTIONS
+TEST(TestInfiniteLoop, SchemaParserRejectsInfiniteLoops)
+{
+    const char *const schemas[] = {
+        R"({"allOf": [{"$ref": "#"}]})",
+        R"({
+            "properties": {"foo": {"$ref": "#/definitions/a"}},
+            "definitions": {
+                "a": {"anyOf": [{"type": "string"}, {"$ref": "#/definitions/b"}]},
+                "b": {"not": {"$ref": "#/definitions/a"}}
+            }
+        })",
+    };
+
+    for (const char *json : schemas) {
+        rapidjson::Document document;
+        document.Parse(json);
+        ASSERT_FALSE(document.HasParseError());
+
+        Schema schema;
+        SchemaParser parser;
+        EXPECT_THROW(parser.populateSchema(RapidJsonAdapter(document), schema),
+                std::runtime_error) << json;
+    }
+}
+#endif
