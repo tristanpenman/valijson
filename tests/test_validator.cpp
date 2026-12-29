@@ -351,6 +351,19 @@ constexpr KnownFailure kKnownFailures[] = {
     { 7, "optional/format-regex.json", "Python-specific regular expression syntax is not valid ECMA 262", "inline comment group (?#...) is not ECMA 262" },
     { 7, "optional/format-regex.json", "global inline flag groups are not valid ECMA 262", "a single global inline flag (?i)" },
     { 7, "optional/format-regex.json", "global inline flag groups are not valid ECMA 262", "multiple global inline flags (?ims)" },
+    // Its "." and "$" also handle line terminators as Perl does
+    { 3, "optional/ecmascript-regex.json", "ECMA 262 regex . does not match line terminators", "carriage return does not match" },
+    { 3, "optional/ecmascript-regex.json", "ECMA 262 regex . does not match line terminators", "line feed does not match" },
+    { 3, "optional/ecmascript-regex.json", "ECMA 262 regex $ does not match trailing newline", "matches in Python, but not in ECMA 262" },
+    { 4, "optional/ecmascript-regex.json", "ECMA 262 regex . does not match line terminators", "carriage return does not match" },
+    { 4, "optional/ecmascript-regex.json", "ECMA 262 regex . does not match line terminators", "line feed does not match" },
+    { 4, "optional/ecmascript-regex.json", "ECMA 262 regex $ does not match trailing newline", "matches in Python, but not in ECMA 262" },
+    { 6, "optional/ecmascript-regex.json", "ECMA 262 regex . does not match line terminators", "carriage return does not match" },
+    { 6, "optional/ecmascript-regex.json", "ECMA 262 regex . does not match line terminators", "line feed does not match" },
+    { 6, "optional/ecmascript-regex.json", "ECMA 262 regex $ does not match trailing newline", "matches in Python, but not in ECMA 262" },
+    { 7, "optional/ecmascript-regex.json", "ECMA 262 regex . does not match line terminators", "carriage return does not match" },
+    { 7, "optional/ecmascript-regex.json", "ECMA 262 regex . does not match line terminators", "line feed does not match" },
+    { 7, "optional/ecmascript-regex.json", "ECMA 262 regex $ does not match trailing newline", "matches in Python, but not in ECMA 262" },
 #else
     // std::regex does not support control escapes such as \cA, or named groups
     { 3, "optional/ecmascript-regex.json", "ECMA 262 regex escapes control codes with \\c and lower letter", "matches" },

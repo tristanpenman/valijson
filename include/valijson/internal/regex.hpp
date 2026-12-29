@@ -36,13 +36,42 @@ namespace valijson {
 namespace internal {
 
 /// Maximum length of a regular expression compiled by DefaultRegexEngine
-constexpr std::size_t kMaxRegexLength = 8192;
+constexpr std::size_t kMaxRegexLength = 65536;
+
+/// Maximum number of alternatives in a regular expression
+constexpr std::size_t kMaxRegexAlternatives = 4096;
 
 /// Maximum nesting depth of groups in a regular expression
 constexpr std::size_t kMaxRegexGroupDepth = 128;
 
 /// Maximum nesting cost of a regular expression, see isRegexTooComplex()
 constexpr std::size_t kMaxRegexNestingCost = 2048;
+
+/**
+ * @brief  Find the end of a character class
+ *
+ * In ECMA 262, unlike in POSIX, a ']' at the start of a character class is not
+ * a literal character: "[]" matches nothing, and "[^]" matches any character.
+ * std::regex additionally supports POSIX classes, such as "[[:digit:]+-]".
+ *
+ * @return index of the closing bracket, or a value that is not less than the
+ *         length of the expression if there is none
+ */
+inline std::size_t findCharacterClassEnd(const std::string &pattern,
+                                         std::size_t bracket)
+{
+    std::size_t i = bracket + 1;
+    while (i < pattern.size() && pattern[i] != ']') {
+        if (pattern.compare(i, 2, "[:") == 0) {
+            const std::size_t end = pattern.find(":]", i + 2);
+            i = end == std::string::npos ? pattern.size() : end + 2;
+        } else {
+            i += pattern[i] == '\\' ? 2 : 1;
+        }
+    }
+
+    return i;
+}
 
 /**
  * @brief  Determine whether a regular expression is too complex to be compiled
@@ -74,6 +103,7 @@ inline bool isRegexTooComplex(const std::string &pattern)
     // Number of terms in the current sequence at each level of nesting
     std::vector<std::size_t> terms{0};
     std::size_t totalTerms = 0;
+    std::size_t alternatives = 1;
 
     const std::size_t length = pattern.size();
     for (std::size_t i = 0; i < length; i++) {
@@ -94,27 +124,15 @@ inline bool isRegexTooComplex(const std::string &pattern)
         } else if (c == '|') {
             totalTerms -= terms.back();
             terms.back() = 0;
+            if (++alternatives > kMaxRegexAlternatives) {
+                return true;
+            }
         } else {
             if (c == '\\') {
                 // Skip the escaped character
                 i++;
             } else if (c == '[') {
-                // Skip to the end of the character class, which may start
-                // with '^' and a literal ']'
-                std::size_t j = i + 1;
-                if (j < length && pattern[j] == '^') {
-                    j++;
-                }
-                if (j < length && pattern[j] == ']') {
-                    j++;
-                }
-                while (j < length && pattern[j] != ']') {
-                    if (pattern[j] == '\\') {
-                        j++;
-                    }
-                    j++;
-                }
-                i = j;
+                i = findCharacterClassEnd(pattern, i);
             }
 
             terms.back()++;
@@ -208,22 +226,7 @@ inline bool hasRepeatedQuantifier(const std::string &pattern)
             // Skip the escaped character
             i++;
         } else if (c == '[') {
-            // Skip to the end of the character class, which may start with
-            // '^' and a literal ']'
-            std::size_t j = i + 1;
-            if (j < length && pattern[j] == '^') {
-                j++;
-            }
-            if (j < length && pattern[j] == ']') {
-                j++;
-            }
-            while (j < length && pattern[j] != ']') {
-                if (pattern[j] == '\\') {
-                    j++;
-                }
-                j++;
-            }
-            i = j;
+            i = findCharacterClassEnd(pattern, i);
         }
 
         previous = Previous::kOther;

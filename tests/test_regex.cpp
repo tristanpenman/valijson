@@ -31,6 +31,21 @@ TEST(TestRegex, AcceptsLongAlternations)
 {
     // Each alternative is a short sequence, however many there are
     EXPECT_FALSE(isRegexTooComplex("^(" + repeat("abc|", 1500) + "abc)$"));
+
+    // For example, a list of the time zones of the IANA database
+    EXPECT_FALSE(isRegexTooComplex(
+        "^(" + repeat("America/Argentina/Buenos_Aires|", 600) + "UTC)$"));
+}
+
+TEST(TestRegex, AcceptsLongSequencesOfGroups)
+{
+    // The terms of a group no longer count once the group has been parsed
+    EXPECT_FALSE(isRegexTooComplex("^" + repeat("(abcd)", 1000) + "$"));
+    EXPECT_FALSE(isRegexTooComplex("^" + repeat("(?:[0-9a-f]{2}:)", 500) + "$"));
+
+    // The groups themselves are terms of the sequence that contains them
+    EXPECT_FALSE(isRegexTooComplex(repeat("()", 2044)));
+    EXPECT_TRUE(isRegexTooComplex(repeat("()", 2049)));
 }
 
 TEST(TestRegex, AcceptsNonGreedyQuantifiers)
@@ -64,6 +79,7 @@ TEST(TestRegex, CountsEscapesAndCharacterClassesAsSingleTerms)
     EXPECT_FALSE(isRegexTooComplex(repeat("[a-z]", 1500)));
     EXPECT_FALSE(isRegexTooComplex(repeat("\\d", 1500)));
     EXPECT_FALSE(isRegexTooComplex(repeat("[\\]()|]", 1000)));
+    EXPECT_FALSE(isRegexTooComplex(repeat("[\\]abc]", 500)));
     EXPECT_TRUE(isRegexTooComplex(repeat("[a-z]", 1500) + repeat("a", 600)));
 }
 
@@ -82,6 +98,7 @@ TEST(TestRegex, IgnoresEscapedAndCharacterClassQuantifiers)
     EXPECT_FALSE(hasRepeatedQuantifier("a\\*+"));
     EXPECT_FALSE(hasRepeatedQuantifier("[+*?]+"));
     EXPECT_FALSE(hasRepeatedQuantifier("[]+]+"));
+    EXPECT_FALSE(hasRepeatedQuantifier("^[[:digit:]*+]+$"));
 }
 
 TEST(TestRegex, IgnoresUnbalancedParentheses)
@@ -97,16 +114,39 @@ TEST(TestRegex, RejectsDeeplyNestedGroups)
     EXPECT_TRUE(isRegexTooComplex(repeat("(?:", 129) + repeat(")", 129)));
 }
 
+TEST(TestRegex, RejectsLongSequencesWithNestedGroups)
+{
+    // Nesting adds to the cost of the sequences that contain the groups
+    const std::string nested = repeat("(", 100) + repeat(")", 100);
+    EXPECT_FALSE(isRegexTooComplex(repeat("a", 1500) + nested));
+    EXPECT_TRUE(isRegexTooComplex(repeat("a", 1600) + nested));
+    EXPECT_FALSE(isRegexTooComplex(repeat("a", 1600) + "|" + nested));
+}
+
 TEST(TestRegex, RejectsLongPatterns)
 {
     EXPECT_FALSE(isRegexTooComplex(repeat("a|", 4095) + "a"));
     EXPECT_TRUE(isRegexTooComplex(repeat("a|", 4096) + "a"));
+    EXPECT_FALSE(isRegexTooComplex("[" + repeat("a", 65534) + "]"));
+    EXPECT_TRUE(isRegexTooComplex("[" + repeat("a", 65535) + "]"));
 }
 
 TEST(TestRegex, RejectsLongSequences)
 {
     EXPECT_FALSE(isRegexTooComplex(repeat("a", 2048)));
     EXPECT_TRUE(isRegexTooComplex(repeat("a", 2049)));
+}
+
+TEST(TestRegex, RejectsPatternsWithEmptyCharacterClasses)
+{
+    // In ECMA 262, "[]" matches nothing, and "[^]" any character, so that a
+    // bracket that follows is not part of the character class
+    EXPECT_FALSE(isRegexTooComplex("[^]*"));
+    EXPECT_FALSE(hasRepeatedQuantifier("[^]*[]?"));
+    EXPECT_TRUE(isRegexTooComplex("[]" + repeat("a", 2048)));
+    EXPECT_TRUE(isRegexTooComplex("[^]" + repeat("(", 129) + repeat(")", 129)));
+    EXPECT_TRUE(hasRepeatedQuantifier("[]s+++v"));
+    EXPECT_TRUE(hasRepeatedQuantifier("[^]s+++v"));
 }
 
 TEST(TestRegex, RejectsRepeatedQuantifiers)
