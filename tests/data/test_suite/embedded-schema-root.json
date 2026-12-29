@@ -724,6 +724,294 @@
                     "valid": false
                 }
             ]
+        },
+        {
+            "description": "JSON Pointer that leads to a reference with the same JSON Pointer",
+            "compatibility": "6",
+            "schema": {
+                "definitions": {
+                    "a": {
+                        "type": "string"
+                    }
+                },
+                "properties": {
+                    "foo": {
+                        "$id": "http://example.com/embedded",
+                        "definitions": {
+                            "a": {
+                                "$ref": "#/definitions/a"
+                            }
+                        },
+                        "properties": {
+                            "bar": {
+                                "$ref": "#/definitions/a"
+                            }
+                        }
+                    }
+                }
+            },
+            "tests": [
+                {
+                    "description": "a string is valid",
+                    "data": {
+                        "foo": {
+                            "bar": "a"
+                        }
+                    },
+                    "valid": true
+                },
+                {
+                    "description": "an integer is invalid",
+                    "data": {
+                        "foo": {
+                            "bar": 1
+                        }
+                    },
+                    "valid": false
+                }
+            ]
+        },
+        {
+            "description": "relative identifiers in a document without a base URI",
+            "compatibility": "6",
+            "schema": {
+                "definitions": {
+                    "item": {
+                        "$id": "item.json",
+                        "type": "string"
+                    }
+                },
+                "properties": {
+                    "foo": {
+                        "$id": "http://example.com/foo/embedded.json",
+                        "properties": {
+                            "bar": {
+                                "$ref": "item.json"
+                            }
+                        }
+                    },
+                    "qux": {
+                        "$id": "http://example.com/qux/embedded.json",
+                        "properties": {
+                            "bar": {
+                                "$ref": "item.json"
+                            }
+                        }
+                    }
+                }
+            },
+            "tests": [
+                {
+                    "description": "strings are valid",
+                    "data": {
+                        "foo": {
+                            "bar": "a"
+                        },
+                        "qux": {
+                            "bar": "b"
+                        }
+                    },
+                    "valid": true
+                },
+                {
+                    "description": "an integer is invalid in the first schema",
+                    "data": {
+                        "foo": {
+                            "bar": 1
+                        }
+                    },
+                    "valid": false
+                },
+                {
+                    "description": "an integer is invalid in the second schema",
+                    "data": {
+                        "qux": {
+                            "bar": 1
+                        }
+                    },
+                    "valid": false
+                }
+            ]
+        },
+        {
+            "description": "names that look like the location of another schema",
+            "compatibility": "6",
+            "schema": {
+                "definitions": {
+                    "a": {
+                        "properties": {
+                            "b": {
+                                "type": "string"
+                            }
+                        }
+                    },
+                    "a/properties/b": {
+                        "$id": "#integer",
+                        "type": "integer"
+                    }
+                },
+                "properties": {
+                    "byId": {
+                        "$ref": "#integer"
+                    },
+                    "byPointer": {
+                        "$ref": "#/definitions/a~1properties~1b"
+                    },
+                    "nested": {
+                        "$ref": "#/definitions/a"
+                    },
+                    "x": {
+                        "properties": {
+                            "y": {
+                                "type": "string"
+                            }
+                        }
+                    },
+                    "z": {
+                        "patternProperties": {
+                            "a": {
+                                "properties": {
+                                    "b": {
+                                        "type": "string"
+                                    }
+                                }
+                            },
+                            "a/properties/b": {
+                                "type": "integer"
+                            }
+                        }
+                    },
+                    "x/properties/y": {
+                        "type": "integer"
+                    }
+                }
+            },
+            "tests": [
+                {
+                    "description": "values with the types of the schemas are valid",
+                    "data": {
+                        "byId": 1,
+                        "byPointer": 1,
+                        "nested": {
+                            "b": "a"
+                        },
+                        "x": {
+                            "y": "a"
+                        },
+                        "x/properties/y": 1,
+                        "z": {
+                            "a": {
+                                "b": "a"
+                            },
+                            "a/properties/b": 1
+                        }
+                    },
+                    "valid": true
+                },
+                {
+                    "description": "a string is invalid for the schema that is found by its identifier",
+                    "data": {
+                        "byId": "a"
+                    },
+                    "valid": false
+                },
+                {
+                    "description": "a string is invalid for the schema with a slash in its name",
+                    "data": {
+                        "byPointer": "a"
+                    },
+                    "valid": false
+                },
+                {
+                    "description": "an integer is invalid for the nested schema",
+                    "data": {
+                        "nested": {
+                            "b": 1
+                        }
+                    },
+                    "valid": false
+                },
+                {
+                    "description": "an integer is invalid for the nested property",
+                    "data": {
+                        "x": {
+                            "y": 1
+                        }
+                    },
+                    "valid": false
+                },
+                {
+                    "description": "a string is invalid for the property with a slash in its name",
+                    "data": {
+                        "x/properties/y": "a"
+                    },
+                    "valid": false
+                },
+                {
+                    "description": "an integer is invalid for the property beneath a pattern",
+                    "data": {
+                        "z": {
+                            "a": {
+                                "b": 1
+                            }
+                        }
+                    },
+                    "valid": false
+                },
+                {
+                    "description": "a string is invalid for the pattern with a slash",
+                    "data": {
+                        "z": {
+                            "a/properties/b": "a"
+                        }
+                    },
+                    "valid": false
+                }
+            ]
+        },
+        {
+            "description": "required property that several properties refer to",
+            "compatibility": "=3",
+            "schema": {
+                "properties": {
+                    "a": {
+                        "$ref": "#/definitions/name"
+                    },
+                    "b": {
+                        "$ref": "#/definitions/name"
+                    }
+                },
+                "definitions": {
+                    "name": {
+                        "type": "string",
+                        "required": true
+                    }
+                }
+            },
+            "tests": [
+                {
+                    "description": "both properties are valid",
+                    "data": {
+                        "a": "x",
+                        "b": "y"
+                    },
+                    "valid": true
+                },
+                {
+                    "description": "the first property is required",
+                    "data": {
+                        "b": "y"
+                    },
+                    "valid": false
+                },
+                {
+                    "description": "the second property is required",
+                    "data": {
+                        "a": "x"
+                    },
+                    "valid": false
+                }
+            ]
         }
     ]
 }

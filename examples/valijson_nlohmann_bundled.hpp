@@ -6263,13 +6263,15 @@ private:
             /// Documents that have been used so far, by their URI
             std::map<std::string, DocumentRoot<AdapterType>> documents;
 
-            /// Identifiers in each document that has been searched
-            std::map<std::string, Targets> identifiers;
+            /// Identifiers in each document that has been searched, for each
+            /// IdentifierSearch
+            std::map<std::string, Targets> identifiers[2];
 
             /// Identifiers in the document that was last searched with a scope
-            /// other than its own, with the URI of the document and the scope
-            std::optional<std::pair<std::string, std::string>> scopedDocument;
-            Targets scopedIdentifiers;
+            /// other than its own, with the URI of the document and the scope,
+            /// for each IdentifierSearch
+            std::optional<std::pair<std::string, std::string>> scopedDocument[2];
+            Targets scopedIdentifiers[2];
 
             /// Schemas with identifiers that have been populated so far, in any
             /// document
@@ -6277,6 +6279,10 @@ private:
 
             /// Results of resolving JSON Pointers
             Targets jsonPointers;
+
+            /// Nodes that the subschemas have been created for. Only used for
+            /// Draft 3, where a node can require the property it is used for.
+            std::map<const Subschema *, AdapterType> nodes;
         };
     };
 
@@ -6301,10 +6307,13 @@ private:
 
         // These refer to nodes in the documents
         docCache.documents.clear();
-        docCache.identifiers.clear();
-        docCache.scopedIdentifiers.clear();
+        for (size_t i = 0; i < 2; ++i) {
+            docCache.identifiers[i].clear();
+            docCache.scopedIdentifiers[i].clear();
+        }
         docCache.populated.clear();
         docCache.jsonPointers.clear();
+        docCache.nodes.clear();
 
         for (const typename DocCacheType::value_type &v : docCache) {
             freeDoc(v.second);
@@ -6581,6 +6590,30 @@ private:
     };
 
     /**
+     * @brief  Where to search for identifiers
+     */
+    enum IdentifierSearch
+    {
+        /// Only in locations that contain schemas
+        kSchemaLocations = 0,
+
+        /// Also next to a '$ref' and beneath unknown keywords. Schemas are often
+        /// placed there, such as in '$defs' before Draft 2019-09, or in the
+        /// 'definitions' of a document with a '$ref' at its root.
+        kAllLocations = 1
+    };
+
+    /**
+     * @brief  Determine whether the value of a keyword is only data, so that it
+     *         never contains schemas
+     */
+    static bool isDataKeyword(const std::string &keyword)
+    {
+        return keyword == "const" || keyword == "default" ||
+               keyword == "enum" || keyword == "examples";
+    }
+
+    /**
      * @brief  Determine the kind of location for the value of a keyword that
      *         appears in a schema
      *
@@ -6721,7 +6754,7 @@ private:
     /**
      * @brief  Find all schemas with identifiers
      *
-     * Only schema locations are searched. The identifier of a schema containing
+     * Unless all locations are searched, the identifier of a schema containing
      * a '$ref' property is ignored, as are all of its other properties. If an
      * identifier is used more than once, it refers to the first schema.
      *
@@ -6730,6 +6763,7 @@ private:
      * @param  scope     Resolution scope of the node
      * @param  nodePath  JSON Pointer to the node
      * @param  targets   Collection that the schemas are added to
+     * @param  search    Where to search for identifiers
      * @param  location  Location kind of the node
      */
     template<typename AdapterType>
@@ -6739,16 +6773,19 @@ private:
             const std::optional<std::string> &scope,
             const std::string &nodePath,
             typename DocumentCache<AdapterType>::Targets &targets,
+            const IdentifierSearch search,
             SchemaLocation location = SchemaLocation::kSchema) const
     {
-        if (location == SchemaLocation::kOther) {
+        const bool searchAll = search == kAllLocations;
+        if (location == SchemaLocation::kOther && !searchAll) {
             return;
         }
 
         if (node.isObject()) {
-            const bool hasRef = location == SchemaLocation::kSchema && hasJsonReference(node);
-            const std::optional<std::string> id =
-                    location == SchemaLocation::kSchema && !hasRef ? findId(node) : std::nullopt;
+            const bool hasRef = !searchAll && location == SchemaLocation::kSchema && hasJsonReference(node);
+            const bool canHaveId = location == SchemaLocation::kSchema ||
+                    (searchAll && location == SchemaLocation::kOther);
+            const std::optional<std::string> id = canHaveId && !hasRef ? findId(node) : std::nullopt;
             std::optional<std::string> updatedScope = scope;
             std::optional<DocumentRoot<AdapterType>> updatedRootNode;
             if (id) {
@@ -6761,18 +6798,21 @@ private:
             for (const typename AdapterType::ObjectMember member : node.asObject()) {
                 const SchemaLocation memberLocation =
                         childLocation(location, member.first, member.second, hasRef);
-                if (memberLocation != SchemaLocation::kOther) {
+                const bool isData = location != SchemaLocation::kSchemaMap && isDataKeyword(member.first);
+                if (memberLocation != SchemaLocation::kOther || (searchAll && !isData)) {
                     findIdentifiers(updatedRootNode ? *updatedRootNode : rootNode,
                             member.second, updatedScope,
                             nodePath + "/" + escapeJsonPointerToken(member.first),
-                            targets, memberLocation);
+                            targets, search, memberLocation);
                 }
             }
-        } else if (location == SchemaLocation::kSchemaArray && node.maybeArray()) {
+        } else if ((searchAll || location == SchemaLocation::kSchemaArray) && node.maybeArray()) {
+            const SchemaLocation itemLocation = location == SchemaLocation::kSchemaArray
+                    ? SchemaLocation::kSchema : SchemaLocation::kOther;
             size_t index = 0;
             for (const AdapterType item : node.asArray()) {
                 findIdentifiers(rootNode, item, scope,
-                        nodePath + "/" + std::to_string(index++), targets);
+                        nodePath + "/" + std::to_string(index++), targets, search, itemLocation);
             }
         }
     }
@@ -6784,14 +6824,15 @@ private:
     template<typename AdapterType>
     const typename DocumentCache<AdapterType>::Targets & getIdentifiers(
             const DocumentRoot<AdapterType> &rootNode,
+            const IdentifierSearch search,
             typename DocumentCache<AdapterType>::Type &docCache) const
     {
         typedef typename DocumentCache<AdapterType>::Targets Targets;
 
-        const auto inserted = docCache.identifiers.emplace(rootNode.uri, Targets());
+        const auto inserted = docCache.identifiers[search].emplace(rootNode.uri, Targets());
         if (inserted.second) {
             findIdentifiers(DocumentRoot<AdapterType>{rootNode.uri, rootNode.document, rootNode.document},
-                    rootNode.document->node, rootNode.document->scope, "", inserted.first->second);
+                    rootNode.document->node, rootNode.document->scope, "", inserted.first->second, search);
         }
 
         return inserted.first->second;
@@ -6813,12 +6854,13 @@ private:
             const DocumentRoot<AdapterType> &rootNode,
             const std::optional<std::string> &currentScope,
             const std::string &targetUri,
+            const IdentifierSearch search,
             typename DocumentCache<AdapterType>::Type &docCache) const
     {
         typedef typename DocumentCache<AdapterType>::Targets Targets;
 
         const Resource<AdapterType> &document = *rootNode.document;
-        const Targets &identifiers = getIdentifiers(rootNode, docCache);
+        const Targets &identifiers = getIdentifiers(rootNode, search, docCache);
         const typename Targets::const_iterator itr = identifiers.find(targetUri);
         if (itr != identifiers.end()) {
             return &itr->second;
@@ -6829,15 +6871,16 @@ private:
         }
 
         const auto scopedDocument = std::make_pair(rootNode.uri, *currentScope);
-        if (docCache.scopedDocument != scopedDocument) {
-            docCache.scopedIdentifiers.clear();
+        if (docCache.scopedDocument[search] != scopedDocument) {
+            docCache.scopedIdentifiers[search].clear();
             findIdentifiers(DocumentRoot<AdapterType>{rootNode.uri, rootNode.document, rootNode.document},
-                    document.node, currentScope, "", docCache.scopedIdentifiers);
-            docCache.scopedDocument = scopedDocument;
+                    document.node, currentScope, "", docCache.scopedIdentifiers[search], search);
+            docCache.scopedDocument[search] = scopedDocument;
         }
 
-        const typename Targets::const_iterator scopedItr = docCache.scopedIdentifiers.find(targetUri);
-        return scopedItr != docCache.scopedIdentifiers.end() ? &scopedItr->second : nullptr;
+        const typename Targets::const_iterator scopedItr =
+                docCache.scopedIdentifiers[search].find(targetUri);
+        return scopedItr != docCache.scopedIdentifiers[search].end() ? &scopedItr->second : nullptr;
     }
 
     /**
@@ -6865,8 +6908,12 @@ private:
         size_t tokenBegin = 0;
         while (tokenBegin < jsonPointer.size()) {
             const bool hasRef = location == SchemaLocation::kSchema && hasJsonReference(*node);
+            // A JSON Pointer may also lead through a schema that is next to a
+            // '$ref' or beneath an unknown keyword, whose identifier applies to
+            // the schemas within it
             const std::optional<std::string> id =
-                    location == SchemaLocation::kSchema && !hasRef ? findId(*node) : std::nullopt;
+                    location == SchemaLocation::kSchema || location == SchemaLocation::kOther
+                            ? findId(*node) : std::nullopt;
             if (id) {
                 const std::optional<std::string> baseUri = resolveBaseUri(scope, *id);
                 const DocumentRoot<AdapterType> updatedRoot =
@@ -7044,22 +7091,24 @@ private:
         // Schemas are identified by the current document, or by a document that
         // has been used before
         const auto findById = [&](const std::string &id) -> const ReferenceTarget<AdapterType> * {
-            const ReferenceTarget<AdapterType> *target =
-                    findSchemaById(rootNode, currentScope, id, docCache);
-            if (target) {
-                return target;
-            }
+            for (const IdentifierSearch search : {kSchemaLocations, kAllLocations}) {
+                const ReferenceTarget<AdapterType> *target =
+                        findSchemaById(rootNode, currentScope, id, search, docCache);
+                if (target) {
+                    return target;
+                }
 
-            const auto populatedItr = docCache.populated.find(id);
-            if (populatedItr != docCache.populated.end()) {
-                return &populatedItr->second;
-            }
+                const auto populatedItr = docCache.populated.find(id);
+                if (populatedItr != docCache.populated.end()) {
+                    return &populatedItr->second;
+                }
 
-            for (const auto &document : docCache.documents) {
-                const auto &identifiers = getIdentifiers(document.second, docCache);
-                const auto itr = identifiers.find(id);
-                if (itr != identifiers.end()) {
-                    return &itr->second;
+                for (const auto &document : docCache.documents) {
+                    const auto &identifiers = getIdentifiers(document.second, search, docCache);
+                    const auto itr = identifiers.find(id);
+                    if (itr != identifiers.end()) {
+                        return &itr->second;
+                    }
                 }
             }
             return nullptr;
@@ -7096,7 +7145,10 @@ private:
         if (isPlainName) {
             const std::string id = *uri + "#" + fragment;
             const ReferenceTarget<AdapterType> *namedTarget =
-                    findSchemaById(newRootNode, uri, id, docCache);
+                    findSchemaById(newRootNode, uri, id, kSchemaLocations, docCache);
+            if (!namedTarget) {
+                namedTarget = findSchemaById(newRootNode, uri, id, kAllLocations, docCache);
+            }
             if (!namedTarget) {
                 throwRuntimeError("Cannot resolve reference \"" + id + "\".");
             }
@@ -7235,6 +7287,9 @@ private:
             updateSchemaRegistry(schemaRegistry, newRegistryKeys, subschema);
             if (!registeredPtr) {
                 schemaRegistry.emplace(schemaRegistryKey, subschema);
+                if (m_version == kDraft3) {
+                    docCache.nodes.emplace(subschema, node);
+                }
             }
 
             // Schema registry did not contain a preexisting schema corresponding
@@ -7257,11 +7312,18 @@ private:
                 currentScope, jsonRef, visitedKeys, fetchDoc, docCache);
 
         // Check for the second termination condition (found a $ref node that
-        // already has an entry in the schema registry). In Draft 3, the target
-        // can also determine whether the property with the reference is required.
+        // already has an entry in the schema registry). In Draft 3, the node at
+        // the end of the chain can also determine whether the property with the
+        // reference is required.
         const std::string targetKey = createRegistryKey(target.rootNode, target.path);
         const Subschema *registeredPtr = querySchemaRegistry(schemaRegistry, targetKey);
-        if (registeredPtr && !(m_version == kDraft3 && parentSubschema && ownName)) {
+        if (registeredPtr) {
+            if (m_version == kDraft3 && parentSubschema && ownName) {
+                const auto nodeItr = docCache.nodes.find(registeredPtr);
+                if (nodeItr != docCache.nodes.end()) {
+                    addRequiredConstraintForSelf(rootSchema, nodeItr->second, *parentSubschema, *ownName);
+                }
+            }
             updateSchemaRegistry(schemaRegistry, newRegistryKeys, registeredPtr);
             return registeredPtr;
         }
@@ -7274,9 +7336,7 @@ private:
             throwRuntimeError("found cycle while resolving JSON reference");
         }
 
-        if (!registeredPtr) {
-            newRegistryKeys.push_back(targetKey);
-        }
+        newRegistryKeys.push_back(targetKey);
 
         // Populate the schema, starting from the referenced node, with nested
         // JSON References resolved relative to the document that contains it

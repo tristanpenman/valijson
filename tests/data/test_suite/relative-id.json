@@ -339,6 +339,63 @@
                     "valid": false
                 }
             ]
+        },
+        {
+            "description": "identifiers with an empty fragment",
+            "compatibility": "6",
+            "schema": {
+                "$id": "http://example.com/schemas/root.json#",
+                "definitions": {
+                    "item": {
+                        "$id": "item.json#",
+                        "type": "string"
+                    },
+                    "name": {
+                        "$id": "#name",
+                        "type": "integer"
+                    }
+                },
+                "properties": {
+                    "byRelativeUri": {
+                        "$ref": "item.json"
+                    },
+                    "byAbsoluteUri": {
+                        "$ref": "http://example.com/schemas/item.json"
+                    },
+                    "byName": {
+                        "$ref": "#name"
+                    },
+                    "byUriAndName": {
+                        "$ref": "root.json#name"
+                    }
+                }
+            },
+            "tests": [
+                {
+                    "description": "values with the types of the schemas are valid",
+                    "data": {
+                        "byRelativeUri": "a",
+                        "byAbsoluteUri": "a",
+                        "byName": 1,
+                        "byUriAndName": 1
+                    },
+                    "valid": true
+                },
+                {
+                    "description": "an integer is invalid for the relative URI",
+                    "data": {
+                        "byRelativeUri": 1
+                    },
+                    "valid": false
+                },
+                {
+                    "description": "a string is invalid for the plain name",
+                    "data": {
+                        "byName": "a"
+                    },
+                    "valid": false
+                }
+            ]
         }
     ]
 }

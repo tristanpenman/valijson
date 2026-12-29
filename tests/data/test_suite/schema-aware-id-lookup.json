@@ -30,6 +30,587 @@
                     "valid": false
                 }
             ]
+        },
+        {
+            "description": "identifiers in keywords that contain schemas in Draft 3",
+            "compatibility": "=3",
+            "schema": {
+                "properties": {
+                    "additionalItems": {
+                        "$ref": "#additionalItems"
+                    },
+                    "additionalProperties": {
+                        "$ref": "#additionalProperties"
+                    },
+                    "definitions": {
+                        "$ref": "#definitions"
+                    },
+                    "dependencies": {
+                        "$ref": "#dependencies"
+                    },
+                    "extends": {
+                        "$ref": "#extends"
+                    },
+                    "items": {
+                        "$ref": "#items"
+                    },
+                    "patternProperties": {
+                        "$ref": "#patternProperties"
+                    },
+                    "properties": {
+                        "$ref": "#properties"
+                    },
+                    "type": {
+                        "$ref": "#type"
+                    }
+                },
+                "definitions": {
+                    "container": {
+                        "additionalItems": {
+                            "id": "#additionalItems",
+                            "enum": [
+                                "additionalItems"
+                            ]
+                        },
+                        "additionalProperties": {
+                            "id": "#additionalProperties",
+                            "enum": [
+                                "additionalProperties"
+                            ]
+                        },
+                        "definitions": {
+                            "foo": {
+                                "id": "#definitions",
+                                "enum": [
+                                    "definitions"
+                                ]
+                            }
+                        },
+                        "dependencies": {
+                            "foo": {
+                                "id": "#dependencies",
+                                "enum": [
+                                    "dependencies"
+                                ]
+                            }
+                        },
+                        "extends": [
+                            {
+                                "id": "#extends",
+                                "enum": [
+                                    "extends"
+                                ]
+                            }
+                        ],
+                        "items": [
+                            {
+                                "id": "#items",
+                                "enum": [
+                                    "items"
+                                ]
+                            }
+                        ],
+                        "patternProperties": {
+                            "^foo$": {
+                                "id": "#patternProperties",
+                                "enum": [
+                                    "patternProperties"
+                                ]
+                            }
+                        },
+                        "properties": {
+                            "foo": {
+                                "id": "#properties",
+                                "enum": [
+                                    "properties"
+                                ]
+                            }
+                        },
+                        "type": [
+                            "string",
+                            {
+                                "id": "#type",
+                                "enum": [
+                                    "type"
+                                ]
+                            }
+                        ]
+                    }
+                }
+            },
+            "tests": [
+                {
+                    "description": "each property refers to the schema in the keyword that it is named after",
+                    "data": {
+                        "additionalItems": "additionalItems",
+                        "additionalProperties": "additionalProperties",
+                        "definitions": "definitions",
+                        "dependencies": "dependencies",
+                        "extends": "extends",
+                        "items": "items",
+                        "patternProperties": "patternProperties",
+                        "properties": "properties",
+                        "type": "type"
+                    },
+                    "valid": true
+                },
+                {
+                    "description": "a value for another keyword is invalid",
+                    "data": {
+                        "additionalItems": "additionalProperties"
+                    },
+                    "valid": false
+                }
+            ]
+        },
+        {
+            "description": "identifiers in keywords that contain schemas in Draft 4",
+            "compatibility": "=4",
+            "schema": {
+                "properties": {
+                    "additionalItems": {
+                        "$ref": "#additionalItems"
+                    },
+                    "additionalProperties": {
+                        "$ref": "#additionalProperties"
+                    },
+                    "allOf": {
+                        "$ref": "#allOf"
+                    },
+                    "anyOf": {
+                        "$ref": "#anyOf"
+                    },
+                    "definitions": {
+                        "$ref": "#definitions"
+                    },
+                    "dependencies": {
+                        "$ref": "#dependencies"
+                    },
+                    "items": {
+                        "$ref": "#items"
+                    },
+                    "not": {
+                        "$ref": "#not"
+                    },
+                    "oneOf": {
+                        "$ref": "#oneOf"
+                    },
+                    "patternProperties": {
+                        "$ref": "#patternProperties"
+                    },
+                    "properties": {
+                        "$ref": "#properties"
+                    }
+                },
+                "definitions": {
+                    "container": {
+                        "additionalItems": {
+                            "id": "#additionalItems",
+                            "enum": [
+                                "additionalItems"
+                            ]
+                        },
+                        "additionalProperties": {
+                            "id": "#additionalProperties",
+                            "enum": [
+                                "additionalProperties"
+                            ]
+                        },
+                        "allOf": [
+                            {
+                                "id": "#allOf",
+                                "enum": [
+                                    "allOf"
+                                ]
+                            }
+                        ],
+                        "anyOf": [
+                            {
+                                "id": "#anyOf",
+                                "enum": [
+                                    "anyOf"
+                                ]
+                            }
+                        ],
+                        "definitions": {
+                            "foo": {
+                                "id": "#definitions",
+                                "enum": [
+                                    "definitions"
+                                ]
+                            }
+                        },
+                        "dependencies": {
+                            "foo": {
+                                "id": "#dependencies",
+                                "enum": [
+                                    "dependencies"
+                                ]
+                            }
+                        },
+                        "items": [
+                            {
+                                "id": "#items",
+                                "enum": [
+                                    "items"
+                                ]
+                            }
+                        ],
+                        "not": {
+                            "id": "#not",
+                            "enum": [
+                                "not"
+                            ]
+                        },
+                        "oneOf": [
+                            {
+                                "id": "#oneOf",
+                                "enum": [
+                                    "oneOf"
+                                ]
+                            }
+                        ],
+                        "patternProperties": {
+                            "^foo$": {
+                                "id": "#patternProperties",
+                                "enum": [
+                                    "patternProperties"
+                                ]
+                            }
+                        },
+                        "properties": {
+                            "foo": {
+                                "id": "#properties",
+                                "enum": [
+                                    "properties"
+                                ]
+                            }
+                        }
+                    }
+                }
+            },
+            "tests": [
+                {
+                    "description": "each property refers to the schema in the keyword that it is named after",
+                    "data": {
+                        "additionalItems": "additionalItems",
+                        "additionalProperties": "additionalProperties",
+                        "allOf": "allOf",
+                        "anyOf": "anyOf",
+                        "definitions": "definitions",
+                        "dependencies": "dependencies",
+                        "items": "items",
+                        "not": "not",
+                        "oneOf": "oneOf",
+                        "patternProperties": "patternProperties",
+                        "properties": "properties"
+                    },
+                    "valid": true
+                },
+                {
+                    "description": "a value for another keyword is invalid",
+                    "data": {
+                        "additionalItems": "additionalProperties"
+                    },
+                    "valid": false
+                }
+            ]
+        },
+        {
+            "description": "identifiers in keywords that contain schemas",
+            "compatibility": "6",
+            "schema": {
+                "properties": {
+                    "additionalItems": {
+                        "$ref": "#additionalItems"
+                    },
+                    "additionalProperties": {
+                        "$ref": "#additionalProperties"
+                    },
+                    "allOf": {
+                        "$ref": "#allOf"
+                    },
+                    "anyOf": {
+                        "$ref": "#anyOf"
+                    },
+                    "contains": {
+                        "$ref": "#contains"
+                    },
+                    "definitions": {
+                        "$ref": "#definitions"
+                    },
+                    "dependencies": {
+                        "$ref": "#dependencies"
+                    },
+                    "items": {
+                        "$ref": "#items"
+                    },
+                    "not": {
+                        "$ref": "#not"
+                    },
+                    "oneOf": {
+                        "$ref": "#oneOf"
+                    },
+                    "patternProperties": {
+                        "$ref": "#patternProperties"
+                    },
+                    "properties": {
+                        "$ref": "#properties"
+                    },
+                    "propertyNames": {
+                        "$ref": "#propertyNames"
+                    }
+                },
+                "definitions": {
+                    "container": {
+                        "additionalItems": {
+                            "$id": "#additionalItems",
+                            "enum": [
+                                "additionalItems"
+                            ]
+                        },
+                        "additionalProperties": {
+                            "$id": "#additionalProperties",
+                            "enum": [
+                                "additionalProperties"
+                            ]
+                        },
+                        "allOf": [
+                            {
+                                "$id": "#allOf",
+                                "enum": [
+                                    "allOf"
+                                ]
+                            }
+                        ],
+                        "anyOf": [
+                            {
+                                "$id": "#anyOf",
+                                "enum": [
+                                    "anyOf"
+                                ]
+                            }
+                        ],
+                        "contains": {
+                            "$id": "#contains",
+                            "enum": [
+                                "contains"
+                            ]
+                        },
+                        "definitions": {
+                            "foo": {
+                                "$id": "#definitions",
+                                "enum": [
+                                    "definitions"
+                                ]
+                            }
+                        },
+                        "dependencies": {
+                            "foo": {
+                                "$id": "#dependencies",
+                                "enum": [
+                                    "dependencies"
+                                ]
+                            }
+                        },
+                        "items": [
+                            {
+                                "$id": "#items",
+                                "enum": [
+                                    "items"
+                                ]
+                            }
+                        ],
+                        "not": {
+                            "$id": "#not",
+                            "enum": [
+                                "not"
+                            ]
+                        },
+                        "oneOf": [
+                            {
+                                "$id": "#oneOf",
+                                "enum": [
+                                    "oneOf"
+                                ]
+                            }
+                        ],
+                        "patternProperties": {
+                            "^foo$": {
+                                "$id": "#patternProperties",
+                                "enum": [
+                                    "patternProperties"
+                                ]
+                            }
+                        },
+                        "properties": {
+                            "foo": {
+                                "$id": "#properties",
+                                "enum": [
+                                    "properties"
+                                ]
+                            }
+                        },
+                        "propertyNames": {
+                            "$id": "#propertyNames",
+                            "enum": [
+                                "propertyNames"
+                            ]
+                        }
+                    }
+                }
+            },
+            "tests": [
+                {
+                    "description": "each property refers to the schema in the keyword that it is named after",
+                    "data": {
+                        "additionalItems": "additionalItems",
+                        "additionalProperties": "additionalProperties",
+                        "allOf": "allOf",
+                        "anyOf": "anyOf",
+                        "contains": "contains",
+                        "definitions": "definitions",
+                        "dependencies": "dependencies",
+                        "items": "items",
+                        "not": "not",
+                        "oneOf": "oneOf",
+                        "patternProperties": "patternProperties",
+                        "properties": "properties",
+                        "propertyNames": "propertyNames"
+                    },
+                    "valid": true
+                },
+                {
+                    "description": "a value for another keyword is invalid",
+                    "data": {
+                        "additionalItems": "additionalProperties"
+                    },
+                    "valid": false
+                }
+            ]
+        },
+        {
+            "description": "identifiers in the keywords of a condition",
+            "compatibility": "7",
+            "schema": {
+                "properties": {
+                    "else": {
+                        "$ref": "#else"
+                    },
+                    "if": {
+                        "$ref": "#if"
+                    },
+                    "then": {
+                        "$ref": "#then"
+                    }
+                },
+                "definitions": {
+                    "container": {
+                        "else": {
+                            "$id": "#else",
+                            "enum": [
+                                "else"
+                            ]
+                        },
+                        "if": {
+                            "$id": "#if",
+                            "enum": [
+                                "if"
+                            ]
+                        },
+                        "then": {
+                            "$id": "#then",
+                            "enum": [
+                                "then"
+                            ]
+                        }
+                    }
+                }
+            },
+            "tests": [
+                {
+                    "description": "each property refers to the schema in the keyword that it is named after",
+                    "data": {
+                        "else": "else",
+                        "if": "if",
+                        "then": "then"
+                    },
+                    "valid": true
+                },
+                {
+                    "description": "a value for another keyword is invalid",
+                    "data": {
+                        "else": "if"
+                    },
+                    "valid": false
+                }
+            ]
+        },
+        {
+            "description": "identifiers next to a $ref do not take precedence",
+            "compatibility": "6",
+            "schema": {
+                "allOf": [
+                    {
+                        "$id": "#foo",
+                        "$ref": "#/definitions/object"
+                    },
+                    {
+                        "$ref": "#/definitions/object",
+                        "definitions": {
+                            "a": {
+                                "$id": "#bar",
+                                "type": "object"
+                            }
+                        }
+                    }
+                ],
+                "definitions": {
+                    "a": {
+                        "$id": "#foo",
+                        "type": "string"
+                    },
+                    "b": {
+                        "$id": "#bar",
+                        "type": "string"
+                    },
+                    "object": {
+                        "type": "object"
+                    }
+                },
+                "properties": {
+                    "foo": {
+                        "$ref": "#foo"
+                    },
+                    "bar": {
+                        "$ref": "#bar"
+                    }
+                }
+            },
+            "tests": [
+                {
+                    "description": "strings are valid",
+                    "data": {
+                        "foo": "a",
+                        "bar": "b"
+                    },
+                    "valid": true
+                },
+                {
+                    "description": "an object is invalid for the identifier next to the $ref",
+                    "data": {
+                        "foo": {}
+                    },
+                    "valid": false
+                },
+                {
+                    "description": "an object is invalid for the identifier beneath the $ref",
+                    "data": {
+                        "bar": {}
+                    },
+                    "valid": false
+                }
+            ]
         }
     ]
 }

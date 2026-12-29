@@ -441,6 +441,22 @@ TEST_F(TestJsonPointer, CircularReferencesFromRootReference)
             << json;
     }
 }
+
+TEST_F(TestJsonPointer, PlainNameNotFoundInFetchedDocument)
+{
+    // The document can be fetched, but none of its schemas have that name
+    rapidjson::Document schemaDocument;
+    schemaDocument.Parse(R"({"properties": {"foo": {"$ref": "http://a.example/a.json#foo"}}})");
+    ASSERT_FALSE(schemaDocument.HasParseError());
+    RapidJsonAdapter schemaAdapter(schemaDocument);
+
+    Schema schema;
+    SchemaParser parser(SchemaParser::kDraft7);
+    EXPECT_THROW(parser.populateSchema(schemaAdapter, schema,
+                                       fetchCircularReferenceDocument,
+                                       freeCircularReferenceDocument),
+                 std::runtime_error);
+}
 #endif
 
 TEST(TestJsonPointerSyntax, AcceptsJsonPointers)

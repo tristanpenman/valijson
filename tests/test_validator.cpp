@@ -231,7 +231,9 @@ const std::vector<const char *> kLocalTestFiles = {
     "id-anchor-base-uri.json",
     "percent-sign-in-property-name.json",
     "ref-to-ref-via-id.json",
+    "required-property-through-references.json",
     "schema-aware-id-lookup.json",
+    "schemas-in-other-locations.json",
     "integer-multiple-of.json",
     "relative-id.json",
 };
