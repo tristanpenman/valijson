@@ -9182,10 +9182,12 @@ inline bool StdStringFrozenValue::equalTo(const Adapter &other, bool strict) con
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <cstring>
 #include <limits>
 #include <string>
 #include <unordered_map>
 #include <utility>
+#include <vector>
 
 
 
@@ -10633,30 +10635,259 @@ public:
             return true;
         }
 
-        bool validated = true;
+        // Comparing every pair of elements is quadratic in the size of the
+        // array, which makes validating a large array of distinct values
+        // (for example 20,000 short strings, under 2 MB of JSON) take tens
+        // of seconds. Instead, build a canonical encoding ("fingerprint")
+        // of each element once, sort the encodings, and only run the exact
+        // equalTo() comparison for elements whose encodings match.
+        //
+        // The encoding mirrors the strict equalTo() semantics of
+        // BasicAdapter: null, bool, number (compared as double, so 1 and
+        // 1.0 are equal and -0.0 equals 0.0), string, array (ordered) and
+        // object (member order ignored). Elements that cannot be encoded
+        // unambiguously -- values matching more than one type category
+        // (weakly typed adapters), duplicate object keys, nesting beyond a
+        // depth limit, or values the adapter cannot read back -- fall back
+        // to pairwise comparison against every other element, so behaviour
+        // for those elements is unchanged. NaN is never equal to anything,
+        // including itself, so elements containing NaN are given a unique
+        // encoding per occurrence.
+        struct Fingerprint
+        {
+            static void appendU64(std::string &out, uint64_t value)
+            {
+                for (int i = 0; i < 8; ++i) {
+                    out.push_back(static_cast<char>(value & 0xff));
+                    value >>= 8;
+                }
+            }
 
-        const typename AdapterType::Array targetArray = m_target.asArray();
-        const typename AdapterType::Array::const_iterator end = targetArray.end();
+            static bool append(const AdapterType &value, std::string &out,
+                    unsigned int depth, bool &containsNaN)
+            {
+                if (depth > 128) {
+                    return false;
+                }
 
-        typename AdapterType::Array::const_iterator outerItr = targetArray.begin();
-        for (unsigned int outerIndex = 0; outerIndex < array_size - 1 /*outerItr != secondLast*/; ++outerItr) {
-            unsigned int innerIndex = outerIndex + 1;
-            typename AdapterType::Array::const_iterator innerItr(outerItr);
-            for (++innerItr; innerItr != end; ++innerItr) {
-                if (outerItr->equalTo(*innerItr, true)) {
+                const int categories = (value.isNull() ? 1 : 0)
+                    + (value.isBool() ? 1 : 0)
+                    + (value.isNumber() ? 1 : 0)
+                    + (value.isString() ? 1 : 0)
+                    + (value.isArray() ? 1 : 0)
+                    + (value.isObject() ? 1 : 0);
+                if (categories != 1) {
+                    return false;
+                }
+
+                if (value.isNull()) {
+                    out.push_back('n');
+                    return true;
+                }
+
+                if (value.isBool()) {
+                    bool result = false;
+                    if (!value.asBool(result)) {
+                        return false;
+                    }
+                    out.push_back('b');
+                    out.push_back(result ? '\x01' : '\x00');
+                    return true;
+                }
+
+                if (value.isNumber()) {
+                    double number = 0.0;
+                    if (!value.getNumber(number)) {
+                        return false;
+                    }
+                    if (std::isnan(number)) {
+                        containsNaN = true;
+                    } else if (number == 0.0) {
+                        number = 0.0; // normalise -0.0
+                    }
+                    uint64_t bits = 0;
+                    std::memcpy(&bits, &number, sizeof(bits));
+                    out.push_back('d');
+                    appendU64(out, bits);
+                    return true;
+                }
+
+                if (value.isString()) {
+                    std::string result;
+                    if (!value.asString(result)) {
+                        return false;
+                    }
+                    out.push_back('s');
+                    appendU64(out, static_cast<uint64_t>(result.size()));
+                    out.append(result);
+                    return true;
+                }
+
+                if (value.isArray()) {
+                    size_t size = 0;
+                    if (!value.getArraySize(size)) {
+                        return false;
+                    }
+                    out.push_back('a');
+                    appendU64(out, static_cast<uint64_t>(size));
+                    size_t count = 0;
+                    for (const AdapterType element : value.asArray()) {
+                        if (!append(element, out, depth + 1, containsNaN)) {
+                            return false;
+                        }
+                        ++count;
+                    }
+                    return count == size;
+                }
+
+                // Object: member order must not affect the encoding, and
+                // duplicate keys make equalTo() semantics order-dependent,
+                // so those objects are left to pairwise comparison.
+                size_t size = 0;
+                if (!value.getObjectSize(size)) {
+                    return false;
+                }
+                std::vector<std::pair<std::string, AdapterType>> members;
+                members.reserve(size);
+                for (const typename AdapterType::ObjectMember member : value.asObject()) {
+                    members.emplace_back(member.first, member.second);
+                }
+                if (members.size() != size) {
+                    return false;
+                }
+                // Sort member indexes rather than the members themselves,
+                // as adapter types are not necessarily assignable.
+                std::vector<size_t> order(members.size());
+                for (size_t i = 0; i < order.size(); ++i) {
+                    order[i] = i;
+                }
+                std::sort(order.begin(), order.end(),
+                        [&members](size_t lhs, size_t rhs) {
+                            return members[lhs].first < members[rhs].first;
+                        });
+                out.push_back('o');
+                appendU64(out, static_cast<uint64_t>(size));
+                for (size_t i = 0; i < order.size(); ++i) {
+                    const std::pair<std::string, AdapterType> &member = members[order[i]];
+                    if (i > 0 && member.first == members[order[i - 1]].first) {
+                        return false;
+                    }
+                    appendU64(out, static_cast<uint64_t>(member.first.size()));
+                    out.append(member.first);
+                    if (!append(member.second, out, depth + 1, containsNaN)) {
+                        return false;
+                    }
+                }
+                return true;
+            }
+        };
+
+        std::vector<AdapterType> elements;
+        elements.reserve(array_size);
+        for (const AdapterType element : m_target.asArray()) {
+            elements.push_back(element);
+        }
+        array_size = elements.size();
+
+        struct Item
+        {
+            std::string fingerprint;
+            size_t index;
+            bool fingerprintable;
+        };
+        std::vector<Item> items;
+        items.reserve(array_size);
+        for (size_t i = 0; i < array_size; ++i) {
+            Item item;
+            item.index = i;
+            bool containsNaN = false;
+            item.fingerprintable = Fingerprint::append(
+                    elements[i], item.fingerprint, 0, containsNaN);
+            if (item.fingerprintable && containsNaN) {
+                // NaN never compares equal, so make this encoding unique.
+                item.fingerprint.push_back('\x01');
+                Fingerprint::appendU64(item.fingerprint, static_cast<uint64_t>(i));
+            }
+            items.push_back(std::move(item));
+        }
+
+        std::vector<std::pair<size_t, size_t>> duplicates;
+
+        // Elements with identical encodings are the only fingerprintable
+        // pairs that can be equal; verify each such pair exactly.
+        std::vector<const Item *> fingerprintable;
+        fingerprintable.reserve(items.size());
+        for (const Item &item : items) {
+            if (item.fingerprintable) {
+                fingerprintable.push_back(&item);
+            }
+        }
+        std::sort(fingerprintable.begin(), fingerprintable.end(),
+                [](const Item *lhs, const Item *rhs) {
+                    if (lhs->fingerprint != rhs->fingerprint) {
+                        return lhs->fingerprint < rhs->fingerprint;
+                    }
+                    return lhs->index < rhs->index;
+                });
+        for (size_t groupBegin = 0; groupBegin < fingerprintable.size(); ) {
+            size_t groupEnd = groupBegin + 1;
+            while (groupEnd < fingerprintable.size()
+                    && fingerprintable[groupEnd]->fingerprint
+                        == fingerprintable[groupBegin]->fingerprint) {
+                ++groupEnd;
+            }
+            for (size_t i = groupBegin; i < groupEnd; ++i) {
+                for (size_t j = i + 1; j < groupEnd; ++j) {
+                    const size_t outerIndex = fingerprintable[i]->index;
+                    const size_t innerIndex = fingerprintable[j]->index;
+                    if (elements[outerIndex].equalTo(elements[innerIndex], true)) {
+                        if (!m_results) {
+                            return false;
+                        }
+                        duplicates.emplace_back(outerIndex, innerIndex);
+                    }
+                }
+            }
+            groupBegin = groupEnd;
+        }
+
+        // Elements that could not be fingerprinted keep the original
+        // pairwise behaviour against every other element.
+        for (const Item &item : items) {
+            if (item.fingerprintable) {
+                continue;
+            }
+            for (size_t other = 0; other < array_size; ++other) {
+                if (other == item.index) {
+                    continue;
+                }
+                if (other < item.index && !items[other].fingerprintable) {
+                    continue; // already compared from the other side
+                }
+                const size_t outerIndex = std::min(item.index, other);
+                const size_t innerIndex = std::max(item.index, other);
+                if (elements[outerIndex].equalTo(elements[innerIndex], true)) {
                     if (!m_results) {
                         return false;
                     }
-                    m_results->pushError(m_path, "Elements at indexes #" + std::to_string(outerIndex)
-                        + " and #" + std::to_string(innerIndex) + " violate uniqueness constraint.");
-                    validated = false;
+                    duplicates.emplace_back(outerIndex, innerIndex);
                 }
-                ++innerIndex;
             }
-            ++outerIndex;
         }
 
-        return validated;
+        if (duplicates.empty()) {
+            return true;
+        }
+
+        // Report violations in the same order as the pairwise scan did.
+        std::sort(duplicates.begin(), duplicates.end());
+        for (const std::pair<size_t, size_t> &duplicate : duplicates) {
+            m_results->pushError(m_path, "Elements at indexes #"
+                + std::to_string(duplicate.first)
+                + " and #" + std::to_string(duplicate.second)
+                + " violate uniqueness constraint.");
+        }
+        return false;
     }
 
 private:
