@@ -25,6 +25,7 @@
 
 #pragma once
 
+#include <algorithm>
 #include <charconv>
 #include <cstdint>
 #include <limits>
@@ -394,6 +395,24 @@ class YamlCppValue
         return false;
     }
 
+    /**
+     * @brief   Report the expanded cost of reading this value.
+     *
+     * YAML aliases share the anchored node, so reading a value can
+     * expand it far beyond the size of the document, and resolving a
+     * scalar parses its whole text every time it is read. Walk the
+     * node graph without resolving any scalar, charging for every
+     * expanded node and for the length of every scalar, and reject
+     * maps whose keys are not scalars, which cannot be presented as
+     * strings. The walk stops as soon as the budget is exceeded, so
+     * its own cost is bounded by the budget as well.
+     */
+    bool checkFingerprintBudget(size_t budget, size_t &used) const
+    {
+        used = 0;
+        return accumulateExpandedCost(m_value, 0, budget, used);
+    }
+
     static bool hasStrictTypes()
     {
         return true;
@@ -460,6 +479,51 @@ class YamlCppValue
         int64_t integerValue = 0;
         double doubleValue = 0;
     };
+
+    static bool accumulateExpandedCost(const YAML::Node &node,
+            unsigned int depth, size_t budget, size_t &used)
+    {
+        // Charge per expanded node, plus a multiple of the scalar text
+        // length, since resolving a scalar parses the whole text.
+        const size_t nodeCost = 64;
+        if (depth > 128 || nodeCost > budget - std::min(used, budget)) {
+            return false;
+        }
+        used += nodeCost;
+
+        if (node.IsScalar()) {
+            const size_t length = node.Scalar().size();
+            if (length > (budget - used) / 4) {
+                return false;
+            }
+            used += length * 4;
+            return true;
+        }
+
+        if (node.IsSequence()) {
+            for (const YAML::Node &child : node) {
+                if (!accumulateExpandedCost(child, depth + 1, budget, used)) {
+                    return false;
+                }
+            }
+            return true;
+        }
+
+        if (node.IsMap()) {
+            for (const auto &member : node) {
+                if (!member.first.IsScalar()) {
+                    return false;
+                }
+                if (!accumulateExpandedCost(member.first, depth + 1, budget, used)
+                        || !accumulateExpandedCost(member.second, depth + 1, budget, used)) {
+                    return false;
+                }
+            }
+            return true;
+        }
+
+        return true;
+    }
 
     /**
      * @brief   Resolve the type and value of the referenced scalar
@@ -704,6 +768,11 @@ class YamlCppAdapter
     /// object
     YamlCppAdapter(const YAML::Node &value) : BasicAdapter(YamlCppValue{value})
     {
+    }
+
+    bool checkFingerprintBudget(size_t budget, size_t &used) const override
+    {
+        return m_value.checkFingerprintBudget(budget, used);
     }
 };
 

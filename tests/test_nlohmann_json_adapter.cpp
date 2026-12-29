@@ -293,8 +293,8 @@ TEST_F(TestNlohmannJsonAdapter, UniqueItemsOversizedElementsFallBack)
     parser.populateSchema(NlohmannJsonAdapter(schemaJson), schema);
     Validator validator(Validator::kStrongTypes);
 
-    // Elements too large to fingerprint are compared pairwise instead,
-    // so duplicates among them must still be found.
+    // Large elements are digested rather than copied, and duplicates
+    // among them must still be found.
     const std::string large(200 * 1024, 'x');
     const std::string otherLarge(200 * 1024, 'y');
     EXPECT_TRUE(validator.validate(schema, NlohmannJsonAdapter(
@@ -305,4 +305,35 @@ TEST_F(TestNlohmannJsonAdapter, UniqueItemsOversizedElementsFallBack)
     // A single element cannot be a duplicate and is not inspected.
     EXPECT_TRUE(validator.validate(schema, NlohmannJsonAdapter(
             nlohmann::json::array({large})), nullptr));
+}
+
+
+TEST_F(TestNlohmannJsonAdapter, UniqueItemsManyLargeStrings)
+{
+    using namespace valijson;
+    using namespace valijson::adapters;
+
+    const nlohmann::json schemaJson = {
+        {"type", "array"},
+        {"uniqueItems", true}
+    };
+    Schema schema;
+    SchemaParser parser;
+    parser.populateSchema(NlohmannJsonAdapter(schemaJson), schema);
+    Validator validator(Validator::kStrongTypes);
+
+    // Distinct large strings sharing a long common prefix: pairwise
+    // comparison re-reads the shared prefix for every pair, while
+    // digesting reads each string once.
+    const std::string prefix(100 * 1024, 'x');
+    nlohmann::json document = nlohmann::json::array();
+    for (int i = 0; i < 200; ++i) {
+        document.push_back(prefix + std::to_string(i));
+    }
+
+    const auto start = std::chrono::steady_clock::now();
+    EXPECT_TRUE(validator.validate(schema, NlohmannJsonAdapter(document), nullptr));
+    const auto elapsed = std::chrono::duration_cast<std::chrono::seconds>(
+            std::chrono::steady_clock::now() - start);
+    EXPECT_LT(elapsed.count(), 5);
 }

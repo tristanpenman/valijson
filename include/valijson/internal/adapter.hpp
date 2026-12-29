@@ -187,6 +187,32 @@ public:
     virtual bool equalTo(const Adapter &other, bool strict) const = 0;
 
     /**
+     * @brief   Check whether fingerprinting this value stays within a
+     *          work budget.
+     *
+     * Most adapters store values as trees with cheap scalar access, so
+     * the default implementation accepts every value at no cost. An
+     * adapter whose values can share structure (so that reading a value
+     * expands it, as YAML aliases do), whose scalar access is expensive
+     * in proportion to the scalar text, or which cannot present some
+     * values safely (for example object keys that are not scalars)
+     * should override this to report the expanded cost of reading the
+     * value, without actually reading it in full.
+     *
+     * @param   budget  maximum expanded cost the caller is willing to pay
+     * @param   used    set to the expanded cost, or to a value greater
+     *                  than @p budget if the budget would be exceeded
+     *
+     * @returns true if the value can be fingerprinted within @p budget
+     */
+    virtual bool checkFingerprintBudget(size_t budget, size_t &used) const
+    {
+        (void)budget;
+        used = 0;
+        return true;
+    }
+
+    /**
      * @brief   Create a new FrozenValue instance that is equivalent to the
      *          value contained by the Adapter.
      *

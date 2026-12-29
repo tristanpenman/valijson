@@ -1475,73 +1475,166 @@ public:
         // Comparing every pair of elements is quadratic in the size of the
         // array, which makes validating a large array of distinct values
         // (for example 20,000 short strings, under 2 MB of JSON) take tens
-        // of seconds. Instead, build a canonical encoding ("fingerprint")
-        // of each element once, sort the encodings, and only run the exact
-        // equalTo() comparison for elements whose encodings match.
+        // of seconds. Instead, compute a digest ("fingerprint") of each
+        // element once, sort the digests, and only run the exact equalTo()
+        // comparison for elements whose digests match. Equal elements
+        // always produce the same digest, so no duplicate can be missed;
+        // distinct elements that happen to collide are separated by the
+        // exact comparison.
         //
-        // The encoding mirrors the strict equalTo() semantics of
+        // The digest mirrors the strict equalTo() semantics of
         // BasicAdapter: null, bool, number (compared as double, so 1 and
         // 1.0 are equal and -0.0 equals 0.0), string, array (ordered) and
-        // object (member order ignored). Elements that cannot be encoded
+        // object (member order ignored). Elements that cannot be digested
         // unambiguously -- values matching more than one type category
         // (weakly typed adapters), duplicate object keys, non-scalar
         // object keys (which some adapters cannot present as strings),
-        // nesting beyond a depth limit, encodings larger than a size
-        // limit (so a few huge elements are not copied in full just to
-        // compare them), or values the adapter cannot read back -- fall
-        // back to pairwise comparison against every other element, so
-        // behaviour for those elements is unchanged. NaN is never equal
-        // to anything,
-        // including itself, so elements containing NaN are given a unique
-        // encoding per occurrence.
+        // nesting beyond a depth limit, or values the adapter cannot
+        // read back -- fall back to pairwise comparison against every
+        // other element, so behaviour for those elements is unchanged.
+        // NaN is never equal to anything, including itself, so elements
+        // containing NaN are given a digest that is unique per occurrence.
+        //
+        // Digesting is linear in the size of an element as stored by most
+        // adapters, however large it is, so no size limit is needed for
+        // them. Adapters where reading a value can expand shared
+        // structure or is otherwise expensive (YAML aliases, where a
+        // scalar is re-parsed on every read) report that expanded cost
+        // through checkFingerprintBudget() before anything is read, and
+        // elements are only digested within a per-element budget and a
+        // budget for the array as a whole. Elements over either budget
+        // keep the pairwise behaviour, so the extra work is bounded
+        // regardless of how a document shares its values.
         struct Fingerprint
         {
-            // Encodings larger than this are abandoned in favour of
-            // pairwise comparison, bounding the extra memory held per
-            // element regardless of element size.
-            enum : size_t { maxSize = 64 * 1024 };
-
-            static void appendU64(std::string &out, uint64_t value)
+            struct Digest
             {
-                for (int i = 0; i < 8; ++i) {
-                    out.push_back(static_cast<char>(value & 0xff));
-                    value >>= 8;
+                uint64_t first;
+                uint64_t second;
+
+                bool operator==(const Digest &other) const
+                {
+                    return first == other.first && second == other.second;
                 }
-            }
 
-            static bool append(const AdapterType &value, std::string &out,
-                    unsigned int depth, bool &containsNaN)
+                bool operator<(const Digest &other) const
+                {
+                    return first != other.first ? first < other.first
+                                                 : second < other.second;
+                }
+            };
+
+            struct Hasher
             {
-                if (depth > 128 || out.size() > maxSize) {
+                uint64_t first = UINT64_C(14695981039346656037);
+                uint64_t second = UINT64_C(14695981039346656037);
+
+                void update(const void *data, size_t size)
+                {
+                    const unsigned char *bytes =
+                        static_cast<const unsigned char *>(data);
+                    for (size_t i = 0; i < size; ++i) {
+                        first ^= bytes[i];
+                        first *= UINT64_C(1099511628211);
+                        second ^= bytes[i];
+                        second *= UINT64_C(14029467366897019727);
+                    }
+                }
+
+                void update(char byte)
+                {
+                    update(&byte, 1);
+                }
+
+                void updateU64(uint64_t value)
+                {
+                    unsigned char bytes[8];
+                    for (int i = 0; i < 8; ++i) {
+                        bytes[i] = static_cast<unsigned char>(value & 0xff);
+                        value >>= 8;
+                    }
+                    update(bytes, sizeof(bytes));
+                }
+
+                void updateDigest(const Digest &digest)
+                {
+                    updateU64(digest.first);
+                    updateU64(digest.second);
+                }
+
+                Digest digest() const
+                {
+                    Digest result = { first, second };
+                    return result;
+                }
+            };
+
+            static bool compute(const AdapterType &value, unsigned int depth,
+                    Digest &result, bool &containsNaN)
+            {
+                if (depth > 128) {
                     return false;
                 }
 
-                const int categories = (value.isNull() ? 1 : 0)
-                    + (value.isBool() ? 1 : 0)
-                    + (value.isNumber() ? 1 : 0)
-                    + (value.isString() ? 1 : 0)
-                    + (value.isArray() ? 1 : 0)
-                    + (value.isObject() ? 1 : 0);
-                if (categories != 1) {
-                    return false;
-                }
-
-                if (value.isNull()) {
-                    out.push_back('n');
-                    return true;
-                }
-
-                if (value.isBool()) {
-                    bool result = false;
-                    if (!value.asBool(result)) {
+                // Strict adapters present each value as exactly one type,
+                // so the first match decides; weakly typed adapters can
+                // present a value as several types, and such values are
+                // left to pairwise comparison.
+                enum Category { kNone, kNull, kBool, kNumber, kString,
+                                kArray, kObject };
+                Category category = kNone;
+                if (value.hasStrictTypes()) {
+                    if (value.isNull()) {
+                        category = kNull;
+                    } else if (value.isBool()) {
+                        category = kBool;
+                    } else if (value.isNumber()) {
+                        category = kNumber;
+                    } else if (value.isString()) {
+                        category = kString;
+                    } else if (value.isArray()) {
+                        category = kArray;
+                    } else if (value.isObject()) {
+                        category = kObject;
+                    }
+                } else {
+                    const int categories = (value.isNull() ? 1 : 0)
+                        + (value.isBool() ? 1 : 0)
+                        + (value.isNumber() ? 1 : 0)
+                        + (value.isString() ? 1 : 0)
+                        + (value.isArray() ? 1 : 0)
+                        + (value.isObject() ? 1 : 0);
+                    if (categories != 1) {
                         return false;
                     }
-                    out.push_back('b');
-                    out.push_back(result ? '\x01' : '\x00');
-                    return true;
+                    category = value.isNull() ? kNull
+                        : value.isBool() ? kBool
+                        : value.isNumber() ? kNumber
+                        : value.isString() ? kString
+                        : value.isArray() ? kArray : kObject;
                 }
 
-                if (value.isNumber()) {
+                Hasher hasher;
+
+                switch (category) {
+                case kNone:
+                    return false;
+
+                case kNull:
+                    hasher.update('n');
+                    break;
+
+                case kBool: {
+                    bool boolean = false;
+                    if (!value.asBool(boolean)) {
+                        return false;
+                    }
+                    hasher.update('b');
+                    hasher.update(boolean ? '\x01' : '\x00');
+                    break;
+                }
+
+                case kNumber: {
                     double number = 0.0;
                     if (!value.getNumber(number)) {
                         return false;
@@ -1553,92 +1646,110 @@ public:
                     }
                     uint64_t bits = 0;
                     std::memcpy(&bits, &number, sizeof(bits));
-                    out.push_back('d');
-                    appendU64(out, bits);
-                    return true;
+                    hasher.update('d');
+                    hasher.updateU64(bits);
+                    break;
                 }
 
-                if (value.isString()) {
-                    std::string result;
-                    if (!value.asString(result)
-                            || result.size() > maxSize - out.size()) {
+                case kString: {
+                    std::string string;
+                    if (!value.asString(string)) {
                         return false;
                     }
-                    out.push_back('s');
-                    appendU64(out, static_cast<uint64_t>(result.size()));
-                    out.append(result);
-                    return true;
+                    hasher.update('s');
+                    hasher.updateU64(static_cast<uint64_t>(string.size()));
+                    hasher.update(string.data(), string.size());
+                    break;
                 }
 
-                if (value.isArray()) {
+                case kArray: {
                     size_t size = 0;
-                    if (!value.getArraySize(size) || size > maxSize) {
+                    if (!value.getArraySize(size)) {
                         return false;
                     }
-                    out.push_back('a');
-                    appendU64(out, static_cast<uint64_t>(size));
+                    hasher.update('a');
+                    hasher.updateU64(static_cast<uint64_t>(size));
                     size_t count = 0;
                     for (const AdapterType element : value.asArray()) {
-                        if (!append(element, out, depth + 1, containsNaN)) {
+                        Digest child;
+                        if (!compute(element, depth + 1, child, containsNaN)) {
                             return false;
                         }
+                        hasher.updateDigest(child);
                         ++count;
                     }
-                    return count == size;
+                    if (count != size) {
+                        return false;
+                    }
+                    break;
                 }
 
-                // Object: member order must not affect the encoding, and
-                // duplicate keys make equalTo() semantics order-dependent,
-                // so those objects are left to pairwise comparison.
-                size_t size = 0;
-                if (!value.getObjectSize(size) || size > maxSize) {
-                    return false;
-                }
-                std::vector<std::pair<std::string, AdapterType>> members;
-                members.reserve(size);
+                case kObject: {
+                    // Member order must not affect the digest, and
+                    // duplicate keys make equalTo() semantics
+                    // order-dependent, so those objects are left to
+                    // pairwise comparison.
+                    size_t size = 0;
+                    if (!value.getObjectSize(size)) {
+                        return false;
+                    }
+                    std::vector<std::pair<std::string, AdapterType>> members;
+                    members.reserve(size);
 #if VALIJSON_USE_EXCEPTIONS
-                try {
+                    try {
 #endif
-                    for (const typename AdapterType::ObjectMember member : value.asObject()) {
-                        // Some adapters (for example YAML) cannot present
-                        // non-scalar keys as strings and throw here; such
-                        // objects keep the pairwise behaviour instead.
-                        members.emplace_back(member.first, member.second);
-                    }
+                        for (const typename AdapterType::ObjectMember member : value.asObject()) {
+                            // Some adapters (for example YAML) cannot
+                            // present non-scalar keys as strings and throw
+                            // here; such objects keep the pairwise
+                            // behaviour instead. Adapters that can detect
+                            // this in advance reject the value in
+                            // checkFingerprintBudget(), which also covers
+                            // builds with VALIJSON_USE_EXCEPTIONS=0.
+                            members.emplace_back(member.first, member.second);
+                        }
 #if VALIJSON_USE_EXCEPTIONS
-                } catch (...) {
-                    return false;
-                }
+                    } catch (...) {
+                        return false;
+                    }
 #endif
-                if (members.size() != size) {
-                    return false;
-                }
-                // Sort member indexes rather than the members themselves,
-                // as adapter types are not necessarily assignable.
-                std::vector<size_t> order(members.size());
-                for (size_t i = 0; i < order.size(); ++i) {
-                    order[i] = i;
-                }
-                std::sort(order.begin(), order.end(),
-                        [&members](size_t lhs, size_t rhs) {
-                            return members[lhs].first < members[rhs].first;
-                        });
-                out.push_back('o');
-                appendU64(out, static_cast<uint64_t>(size));
-                for (size_t i = 0; i < order.size(); ++i) {
-                    const std::pair<std::string, AdapterType> &member = members[order[i]];
-                    if (i > 0 && member.first == members[order[i - 1]].first) {
+                    if (members.size() != size) {
                         return false;
                     }
-                    if (member.first.size() > maxSize - out.size()) {
-                        return false;
+                    // Sort member indexes rather than the members
+                    // themselves, as adapter types are not necessarily
+                    // assignable.
+                    std::vector<size_t> order(members.size());
+                    for (size_t i = 0; i < order.size(); ++i) {
+                        order[i] = i;
                     }
-                    appendU64(out, static_cast<uint64_t>(member.first.size()));
-                    out.append(member.first);
-                    if (!append(member.second, out, depth + 1, containsNaN)) {
-                        return false;
+                    std::sort(order.begin(), order.end(),
+                            [&members](size_t lhs, size_t rhs) {
+                                return members[lhs].first < members[rhs].first;
+                            });
+                    hasher.update('o');
+                    hasher.updateU64(static_cast<uint64_t>(size));
+                    for (size_t i = 0; i < order.size(); ++i) {
+                        const std::pair<std::string, AdapterType> &member =
+                            members[order[i]];
+                        if (i > 0 && member.first == members[order[i - 1]].first) {
+                            return false;
+                        }
+                        hasher.updateU64(
+                                static_cast<uint64_t>(member.first.size()));
+                        hasher.update(member.first.data(), member.first.size());
+                        Digest child;
+                        if (!compute(member.second, depth + 1, child,
+                                containsNaN)) {
+                            return false;
+                        }
+                        hasher.updateDigest(child);
                     }
+                    break;
                 }
+                }
+
+                result = hasher.digest();
                 return true;
             }
         };
@@ -1652,32 +1763,48 @@ public:
 
         struct Item
         {
-            std::string fingerprint;
+            typename Fingerprint::Digest digest;
             size_t index;
             bool fingerprintable;
         };
         std::vector<Item> items;
         items.reserve(array_size);
+
+        // Budgets for adapters that report an expanded cost: a limit for
+        // each element, and a limit for the array as a whole that grows
+        // with the number of elements, so that large arrays of small
+        // elements are still digested in full.
+        const size_t perElementBudget = 1024 * 1024;
+        const size_t totalBudget = std::max<size_t>(16 * 1024 * 1024,
+                array_size > SIZE_MAX / 8192 ? SIZE_MAX : array_size * 8192);
+        size_t usedBudget = 0;
+
         for (size_t i = 0; i < array_size; ++i) {
             Item item;
             item.index = i;
-            bool containsNaN = false;
-            item.fingerprintable = Fingerprint::append(
-                    elements[i], item.fingerprint, 0, containsNaN);
-            if (!item.fingerprintable) {
-                // Release any partial encoding; it is never compared.
-                std::string().swap(item.fingerprint);
-            } else if (containsNaN) {
-                // NaN never compares equal, so make this encoding unique.
-                item.fingerprint.push_back('\x01');
-                Fingerprint::appendU64(item.fingerprint, static_cast<uint64_t>(i));
+            const size_t remainingBudget = totalBudget > usedBudget
+                ? totalBudget - usedBudget : 0;
+            size_t used = 0;
+            item.fingerprintable = elements[i].checkFingerprintBudget(
+                    std::min(perElementBudget, remainingBudget), used);
+            usedBudget += used;
+            if (item.fingerprintable) {
+                bool containsNaN = false;
+                item.fingerprintable = Fingerprint::compute(
+                        elements[i], 0, item.digest, containsNaN);
+                if (item.fingerprintable && containsNaN) {
+                    // NaN never compares equal, so make this digest
+                    // unique to this occurrence.
+                    item.digest.first ^= UINT64_C(0x9e3779b97f4a7c15) + i;
+                    item.digest.second ^= (i + 1) * UINT64_C(0xbf58476d1ce4e5b9);
+                }
             }
-            items.push_back(std::move(item));
+            items.push_back(item);
         }
 
         std::vector<std::pair<size_t, size_t>> duplicates;
 
-        // Elements with identical encodings are the only fingerprintable
+        // Elements with identical digests are the only fingerprintable
         // pairs that can be equal; verify each such pair exactly.
         std::vector<const Item *> fingerprintable;
         fingerprintable.reserve(items.size());
@@ -1688,16 +1815,16 @@ public:
         }
         std::sort(fingerprintable.begin(), fingerprintable.end(),
                 [](const Item *lhs, const Item *rhs) {
-                    if (lhs->fingerprint != rhs->fingerprint) {
-                        return lhs->fingerprint < rhs->fingerprint;
+                    if (!(lhs->digest == rhs->digest)) {
+                        return lhs->digest < rhs->digest;
                     }
                     return lhs->index < rhs->index;
                 });
         for (size_t groupBegin = 0; groupBegin < fingerprintable.size(); ) {
             size_t groupEnd = groupBegin + 1;
             while (groupEnd < fingerprintable.size()
-                    && fingerprintable[groupEnd]->fingerprint
-                        == fingerprintable[groupBegin]->fingerprint) {
+                    && fingerprintable[groupEnd]->digest
+                        == fingerprintable[groupBegin]->digest) {
                 ++groupEnd;
             }
             for (size_t i = groupBegin; i < groupEnd; ++i) {
