@@ -278,3 +278,31 @@ TEST_F(TestNlohmannJsonAdapter, UniqueItemsEqualitySemantics)
     EXPECT_TRUE(validator.validate(schema, NlohmannJsonAdapter(nlohmann::json::array(
             {std::string("a\0b", 3), std::string("a\0c", 3)})), nullptr));
 }
+
+TEST_F(TestNlohmannJsonAdapter, UniqueItemsOversizedElementsFallBack)
+{
+    using namespace valijson;
+    using namespace valijson::adapters;
+
+    const nlohmann::json schemaJson = {
+        {"type", "array"},
+        {"uniqueItems", true}
+    };
+    Schema schema;
+    SchemaParser parser;
+    parser.populateSchema(NlohmannJsonAdapter(schemaJson), schema);
+    Validator validator(Validator::kStrongTypes);
+
+    // Elements too large to fingerprint are compared pairwise instead,
+    // so duplicates among them must still be found.
+    const std::string large(200 * 1024, 'x');
+    const std::string otherLarge(200 * 1024, 'y');
+    EXPECT_TRUE(validator.validate(schema, NlohmannJsonAdapter(
+            nlohmann::json::array({large, otherLarge})), nullptr));
+    EXPECT_FALSE(validator.validate(schema, NlohmannJsonAdapter(
+            nlohmann::json::array({large, otherLarge, large})), nullptr));
+
+    // A single element cannot be a duplicate and is not inspected.
+    EXPECT_TRUE(validator.validate(schema, NlohmannJsonAdapter(
+            nlohmann::json::array({large})), nullptr));
+}

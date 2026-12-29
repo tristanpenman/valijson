@@ -10630,8 +10630,11 @@ public:
 
         size_t array_size = m_target.getArraySize();
 
-        // Empty arrays are always valid
-        if (array_size == 0) {
+        // Arrays with fewer than two elements cannot contain duplicates,
+        // and must not be inspected any further: fingerprinting a single
+        // element could fail (or throw, for adapters whose object keys
+        // are not plain strings) where the pairwise scan compared nothing.
+        if (array_size < 2) {
             return true;
         }
 
@@ -10647,14 +10650,23 @@ public:
         // 1.0 are equal and -0.0 equals 0.0), string, array (ordered) and
         // object (member order ignored). Elements that cannot be encoded
         // unambiguously -- values matching more than one type category
-        // (weakly typed adapters), duplicate object keys, nesting beyond a
-        // depth limit, or values the adapter cannot read back -- fall back
-        // to pairwise comparison against every other element, so behaviour
-        // for those elements is unchanged. NaN is never equal to anything,
+        // (weakly typed adapters), duplicate object keys, non-scalar
+        // object keys (which some adapters cannot present as strings),
+        // nesting beyond a depth limit, encodings larger than a size
+        // limit (so a few huge elements are not copied in full just to
+        // compare them), or values the adapter cannot read back -- fall
+        // back to pairwise comparison against every other element, so
+        // behaviour for those elements is unchanged. NaN is never equal
+        // to anything,
         // including itself, so elements containing NaN are given a unique
         // encoding per occurrence.
         struct Fingerprint
         {
+            // Encodings larger than this are abandoned in favour of
+            // pairwise comparison, bounding the extra memory held per
+            // element regardless of element size.
+            enum : size_t { maxSize = 64 * 1024 };
+
             static void appendU64(std::string &out, uint64_t value)
             {
                 for (int i = 0; i < 8; ++i) {
@@ -10666,7 +10678,7 @@ public:
             static bool append(const AdapterType &value, std::string &out,
                     unsigned int depth, bool &containsNaN)
             {
-                if (depth > 128) {
+                if (depth > 128 || out.size() > maxSize) {
                     return false;
                 }
 
@@ -10714,7 +10726,8 @@ public:
 
                 if (value.isString()) {
                     std::string result;
-                    if (!value.asString(result)) {
+                    if (!value.asString(result)
+                            || result.size() > maxSize - out.size()) {
                         return false;
                     }
                     out.push_back('s');
@@ -10725,7 +10738,7 @@ public:
 
                 if (value.isArray()) {
                     size_t size = 0;
-                    if (!value.getArraySize(size)) {
+                    if (!value.getArraySize(size) || size > maxSize) {
                         return false;
                     }
                     out.push_back('a');
@@ -10744,14 +10757,25 @@ public:
                 // duplicate keys make equalTo() semantics order-dependent,
                 // so those objects are left to pairwise comparison.
                 size_t size = 0;
-                if (!value.getObjectSize(size)) {
+                if (!value.getObjectSize(size) || size > maxSize) {
                     return false;
                 }
                 std::vector<std::pair<std::string, AdapterType>> members;
                 members.reserve(size);
-                for (const typename AdapterType::ObjectMember member : value.asObject()) {
-                    members.emplace_back(member.first, member.second);
+#if VALIJSON_USE_EXCEPTIONS
+                try {
+#endif
+                    for (const typename AdapterType::ObjectMember member : value.asObject()) {
+                        // Some adapters (for example YAML) cannot present
+                        // non-scalar keys as strings and throw here; such
+                        // objects keep the pairwise behaviour instead.
+                        members.emplace_back(member.first, member.second);
+                    }
+#if VALIJSON_USE_EXCEPTIONS
+                } catch (...) {
+                    return false;
                 }
+#endif
                 if (members.size() != size) {
                     return false;
                 }
@@ -10770,6 +10794,9 @@ public:
                 for (size_t i = 0; i < order.size(); ++i) {
                     const std::pair<std::string, AdapterType> &member = members[order[i]];
                     if (i > 0 && member.first == members[order[i - 1]].first) {
+                        return false;
+                    }
+                    if (member.first.size() > maxSize - out.size()) {
                         return false;
                     }
                     appendU64(out, static_cast<uint64_t>(member.first.size()));
@@ -10803,7 +10830,10 @@ public:
             bool containsNaN = false;
             item.fingerprintable = Fingerprint::append(
                     elements[i], item.fingerprint, 0, containsNaN);
-            if (item.fingerprintable && containsNaN) {
+            if (!item.fingerprintable) {
+                // Release any partial encoding; it is never compared.
+                std::string().swap(item.fingerprint);
+            } else if (containsNaN) {
                 // NaN never compares equal, so make this encoding unique.
                 item.fingerprint.push_back('\x01');
                 Fingerprint::appendU64(item.fingerprint, static_cast<uint64_t>(i));
