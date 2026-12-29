@@ -25,7 +25,6 @@
 
 #pragma once
 
-#include <cmath>
 #include <optional>
 #include <string>
 #include <nlohmann/json.hpp>
@@ -515,8 +514,7 @@ public:
     {
         if (m_value.is_number_float()) {
             result = m_value.get<double>();
-            // NaN and Infinity are always serialized as null
-            return std::isfinite(result);
+            return true;
         }
 
         return false;
@@ -590,11 +588,7 @@ public:
 
     bool isDouble() const
     {
-        if (!m_value.is_number_float()) {
-            return false;
-        }
-        // NaN and Infinity are always serialized as null
-        return std::isfinite(m_value.get<double>());
+        return m_value.is_number_float();
     }
 
     bool isInteger() const
@@ -604,26 +598,12 @@ public:
 
     bool isNull() const
     {
-        if (m_value.is_null()) {
-            return true;
-        }
-        // NaN and Infinity are always serialized as null
-        if (m_value.is_number_float()) {
-            return !std::isfinite(m_value.get<double>());
-        }
-        return false;
+        return m_value.is_null();
     }
 
     bool isNumber() const
     {
-        if (!m_value.is_number()) {
-            return false;
-        }
-        // NaN and Infinity are always serialized as null
-        if (m_value.is_number_float()) {
-            return std::isfinite(m_value.get<double>());
-        }
-        return true;  // integers are always finite
+        return m_value.is_number();
     }
 
     bool isObject() const

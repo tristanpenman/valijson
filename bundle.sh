@@ -71,6 +71,7 @@ common_headers=(
   include/valijson/internal/custom_allocator.hpp
   include/valijson/internal/date_time.hpp
   include/valijson/internal/debug.hpp
+  include/valijson/internal/email.hpp
   include/valijson/internal/frozen_value.hpp
   include/valijson/internal/hostname.hpp
   include/valijson/internal/ip_address.hpp
@@ -78,6 +79,7 @@ common_headers=(
   include/valijson/internal/json_reference.hpp
   include/valijson/internal/regex.hpp
   include/valijson/internal/uri.hpp
+  include/valijson/internal/uri_template.hpp
   include/valijson/utils/file_utils.hpp
   include/valijson/utils/utf8_utils.hpp
   include/valijson/constraints/constraint.hpp

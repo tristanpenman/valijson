@@ -119,6 +119,17 @@ Validator validator(Validator::kWeakTypes);
 
 This will create a validator that will attempt to cast values to satisfy a schema. The original motivation for this was to support the Boost Property Tree library, which can parse JSON, but stores values as strings.
 
+### Integers With a Zero Fractional Part
+
+JSON Schema Draft 6 and later consider a number with a zero fractional part, such as `1.0`, to be an integer. Drafts 3 and 4 do not, so by default, `1.0` only satisfies `"type": "integer"` in a draft 3 or 4 schema with weak typing. To accept it with strong typing too, as in Valijson v1.1.1, configure the parser before parsing the schema:
+
+```cpp
+SchemaParser parser(SchemaParser::kDraft4);
+parser.setIntegralNumbersAreIntegers(true);
+```
+
+This relies on the adapter telling integers apart from other numbers. json11 stores every number as a double, so with `Json11Adapter`, `1.0` is always an integer.
+
 ### Strict vs Permissive Date/Time Formats
 
 JSON Schema supports validation of certain types using the `format` keyword. Supported formats include `time`, `date`, and `date-time`. When `date-time` is used, the input is validated according to [RFC 3339](./doc/specifications/rfc3339-timestamps.txt). By default, RFC 3339 requires that all date/time strings are unambiguous - i.e. are defined in terms of a local time zone. This is controlled by the `Z` suffix (for UTC) or a `+01:00` style modifier.
@@ -134,6 +145,19 @@ The default is strict date/time validation, which is equivalent to:
 ```cpp
 Validator validator(Validator::kStrongTypes, Validator::kStrictDateTime);
 ```
+
+### Strict vs Permissive Numbers
+
+The default mode, `kPermissiveNumbers`, accepts NaN and both infinities for `"type": "number"` when the adapter exposes them as numbers. NaN fails all inclusive and exclusive numeric bounds. Infinities compare normally against each bound.
+
+Set `kStrictNumbers` to require a finite value for `"type": "number"` in both strong and weak type checking. In this mode, numeric bounds skip NaN and infinities, so a schema with bounds alone accepts them. To require a finite number within a range, use `"type": "number"` alongside the bounds.
+
+```cpp
+Validator validator(Validator::kStrongTypes, Validator::kStrictDateTime,
+                    Validator::kStrictNumbers);
+```
+
+Note: The nlohmann/json and yaml-cpp adapters preserve native NaN and infinities as numbers. These values fail `"type": "null"` in both modes. This is a minor inconsistency with how nlohmann/json serializes them with `dump()` - it writes JSON `null` for any NaN or infinity. Parsing that output produces actual null values that satisfy `"type": "null"`.
 
 ## Regular Expression Engine
 
@@ -213,13 +237,39 @@ Things get more interesting when you build a schema using custom code, as illust
 
 ## JSON References
 
-The library includes support for local JSON References. Remote JSON References are supported only when the appropriate callback functions are provided.
+Valijson supports local JSON References. To resolve remote references, pass both a fetch callback and a release callback to `SchemaParser::populateSchema()`.
 
-Valijson's JSON Reference implementation requires that two callback functions are required. The first is expected to return a pointer to a newly fetched document. Valijson takes ownership of this pointer. The second callback function is used to release ownership of that pointer back to the application. Typically, this would immediately free the memory that was allocated for the document.
+During each `populateSchema()` call, Valijson calls the fetch callback at most once per resolved remote document URI. References to different fragments of the same document reuse the fetched document. The application's fetch callback decides which URIs to dereference and how to load them. It returns a pointer to the fetched document or `nullptr` if the URI is rejected or loading fails.
+
+Valijson takes ownership of each returned document and calls the release callback when it finishes processing the schema. The release callback typically frees the document.
 
 ## Test Suite
 
 Valijson's test suite currently contains several hand-crafted tests and uses the standard [JSON Schema Test Suite](https://github.com/json-schema/JSON-Schema-Test-Suite) to test support for parts of the JSON Schema feature set that have been implemented.
+
+The test suite requires thirdparty modules to be checked out:
+
+```sh
+git submodule update --init --recursive
+```
+
+To build and run the test suite locally:
+
+```sh
+./scripts/test.sh
+```
+
+To run the full test suite with Docker and Docker Compose:
+
+```sh
+./scripts/compose.sh
+```
+
+The image installs the compiler, CMake, Boost (including Boost.JSON), Poco, and Qt 6. The remaining test dependencies come from `thirdparty`. Configuration requires every adapter, including both Qt adapters. The container runs the unit and JSON Schema suites plus the standalone RapidJSON allocator test, and returns a nonzero exit status on failure.
+
+The checkout is mounted at `/workspace`, so subsequent runs use source changes immediately without copying them into the image. A named volume at `/workspace/build` caches container build output separately from host builds.
+
+The wrapper runs as your host UID/GID and defaults to two build jobs; use `BUILD_JOBS=4 ./scripts/compose.sh` to change parallelism. Use `./scripts/compose.sh bash` for a container shell, then run `./scripts/test-container.sh` to rebuild and test after edits. To remove cached build output, run `docker compose down --volumes`.
 
 ### CMake
 
@@ -242,7 +292,7 @@ Valijson can be integrated either as git submodule or with `find_package()`.
 
 ### Valijson with CMake's FetchContent
 
-If you consume Valijson via `FetchContent`, you can avoid fetching Git submodules by setting `GIT_SUBMODULES` to an empty list. You will also need to keep tests and examples disabled.
+With CMake 3.16 or later, you can skip Git submodules in `FetchContent` by setting `GIT_SUBMODULES` to an empty list. Keep tests and examples disabled. See [CMake policy CMP0097](https://cmake.org/cmake/help/latest/policy/CMP0097.html).
 
 This is typically what you want for header-only usage:
 
@@ -252,7 +302,7 @@ include(FetchContent)
 FetchContent_Declare(
   valijson
   GIT_REPOSITORY https://github.com/tristanpenman/valijson.git
-  GIT_TAG v1.1.2
+  GIT_TAG v1.1.5
   GIT_SHALLOW TRUE
   GIT_SUBMODULES ""
 )
@@ -374,7 +424,7 @@ Documents: 2, Iterations: 1000000 (301487 per second)
 
 Valijson supports the validation keywords defined in [JSON Schema Draft 7](https://json-schema.org/draft-07/json-schema-release-notes.html), as exercised by the standard JSON Schema Test Suite. Draft 6, Draft 4 and the deprecated Draft 3 are also supported, by passing `SchemaParser::kDraft6`, `SchemaParser::kDraft4` or `SchemaParser::kDraft3` to the `SchemaParser` constructor. When parsing a Draft 6 schema, the keywords and formats that were introduced in Draft 7 are ignored.
 
-The `default` keyword is annotation-only and does not affect validation. Valijson validates the `date`, `time`, `date-time`, `hostname`, `ipv4`, `ipv6`, `json-pointer`, `relative-json-pointer`, and `regex` formats; other formats are not currently enforced. The `regex` format checks that the configured regular expression engine can compile the string, and is only enforced when exceptions are enabled.
+The `default` keyword is annotation-only and does not affect validation. Valijson validates the `date`, `time`, `date-time`, `email`, `hostname`, `ipv4`, `ipv6`, `json-pointer`, `relative-json-pointer`, `regex`, `uri`, `uri-reference`, and `uri-template` formats; other formats are not currently enforced. The `regex` format checks that the configured regular expression engine can compile the string, and is only enforced when exceptions are enabled.
 
 By default, regular expressions are evaluated with `std::regex`. To avoid stack overflows and the worst cases of slow matching, the default engine rejects regular expressions that are very long or deeply nested, and those with a quantifier that follows another quantifier, such as `a++`, which ECMA 262 does not allow. However, `std::regex` uses backtracking, so a valid regular expression such as `(a+)+$` can still take time that is exponential in the length of the string being matched. When validating against schemas that are not trusted, use a regular expression engine with linear time matching, such as RE2, by providing it as the template parameter of `ValidatorT` (see `tests/test_validator_with_custom_regular_expression_engine.cpp`).
 
@@ -414,9 +464,11 @@ Doxygen documentation can be built by running 'doxygen' from the project root di
 
 ## Dependencies
 
-Valijson requires a compiler with full C++17 support.
+Valijson requires a compiler with full C++17 support. Building with CMake requires version 3.14 or later for both Valijson and JSON Inspector. The vendored simdjson build has the same minimum.
 
 When building the test suite, Boost 1.54, Qt 5 or Qt 6, and Poco are optional dependencies.
+
+simdjson is built from the `thirdparty/simdjson` submodule. Set `valijson_EXCLUDE_SIMDJSON` to `ON` to build the test suite and examples without it.
 
 ## Supported Parsers
 
@@ -427,6 +479,7 @@ Valijson supports JSON documents loaded using various JSON parser libraries. The
  - [json11 (commit 2df9473)](https://github.com/dropbox/json11/tree/2df9473fb3605980db55ecddf34392a2e832ad35)
  - [jsoncpp 1.9.5](https://github.com/open-source-parsers/jsoncpp/releases/tag/1.9.5)
  - [nlohmann/json 3.1.2](https://github.com/nlohmann/json/releases/tag/v3.1.2)
+ - [simdjson 5.3.0](https://github.com/simdjson/simdjson/releases/tag/v5.3.0) (DOM API)
  - [RapidJSON (commit 06d58b9)](https://github.com/Tencent/rapidjson/tree/06d58b9e848c650114556a23294d0b6440078c61)
  - [PicoJSON (commit 9dfda04)](https://github.com/kazuho/picojson/tree/9dfda04e89c28a9e602ce9ef626dd9b6acbc6e60)
  - [yaml-cpp (commit 2decf96)](https://github.com/jbeder/yaml-cpp/tree/2decf96e915d2b0c26c68c1659665789dfef2633)
@@ -437,6 +490,32 @@ Valijson supports JSON documents loaded using various JSON parser libraries. The
 Other versions of these libraries may work, but have not been tested. In particular, versions of jsoncpp going back to 0.5.0 should also work correctly.
 
 When compiling with older versions of Boost (< 1.76.0) you may see compiler warnings from the `boost::property_tree` headers. This has been addressed in version 1.76.0 of Boost.
+
+### yaml-cpp Support
+
+yaml-cpp keeps every scalar as a string, so `YamlCppAdapter` resolves the type of a scalar with the [YAML 1.2 core schema](https://yaml.org/spec/1.2.2/#103-core-schema):
+
+ - a plain scalar such as `true`, `42`, `0x2a`, `4.2`, `.nan`, `.inf` or `-.inf` is a boolean or a number, and `~`, `null` or an empty value is null;
+ - any other plain scalar, and any quoted or block scalar, such as `"42"` or `".nan"`, is a string;
+ - a scalar with a `!!str`, `!!bool`, `!!int`, `!!float` or `!!null` tag is resolved as that type, and a scalar with any other tag is a string.
+
+YAML 1.1 booleans such as `yes` and `on` are strings. Scalars created in code, such as `YAML::Node(42)`, are resolved in the same way as plain scalars.
+
+### simdjson Support
+
+`SimdJsonAdapter`, provided by `<valijson/adapters/simdjson_adapter.hpp>`, supports simdjson's DOM API. simdjson is a compiled library, so your target must link against it (for example, `simdjson::simdjson` in CMake).
+
+simdjson DOM values refer to memory owned by their `simdjson::dom::parser`. Keep the parser alive, and do not parse another document with it, while adapters or iterators that refer to its values are in use. `SimdJsonDocument` owns a parser together with the parsed root, and is the document type used by `<valijson/utils/simdjson_utils.hpp>` and by remote-reference callbacks:
+
+```cpp
+valijson::adapters::SimdJsonDocument document;
+if (!valijson::utils::loadDocument("myTarget.json", document)) {
+    throw std::runtime_error("Failed to load target document");
+}
+valijson::adapters::SimdJsonAdapter adapter(document);
+```
+
+simdjson rejects integers outside the 64-bit range. Integers above `INT64_MAX` are exposed as doubles, so they can lose precision.
 
 ### Qt Support
 

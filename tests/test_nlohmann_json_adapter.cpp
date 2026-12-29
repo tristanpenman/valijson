@@ -122,7 +122,7 @@ TEST_F(TestNlohmannJsonAdapter, BasicObjectIteration)
     EXPECT_EQ( numElements, expectedValue );
 }
 
-TEST_F(TestNlohmannJsonAdapter, NonFiniteNumbersRejected)
+TEST_F(TestNlohmannJsonAdapter, NonFiniteValuesAreAcceptedAsNumbers)
 {
     using namespace valijson;
     using namespace valijson::adapters;
@@ -141,23 +141,20 @@ TEST_F(TestNlohmannJsonAdapter, NonFiniteNumbersRejected)
     parser.populateSchema(schemaAdapter, schema);
     Validator validator(Validator::kStrongTypes);
 
-    nlohmann::json docWithNaN;
-    docWithNaN["value"] = std::numeric_limits<double>::quiet_NaN();
-    NlohmannJsonAdapter adapterNaN(docWithNaN);
-    EXPECT_FALSE(validator.validate(schema, adapterNaN, nullptr))
-        << "Validation should fail for NaN (serializes to null)";
+    using Limits = std::numeric_limits<double>;
+    for (const double input : {Limits::quiet_NaN(), Limits::infinity(), -Limits::infinity()}) {
+        SCOPED_TRACE(input);
+        const nlohmann::json document = {{"value", input}};
+        EXPECT_TRUE(validator.validate(schema, NlohmannJsonAdapter(document), nullptr));
 
-    nlohmann::json docWithPosInf;
-    docWithPosInf["value"] = std::numeric_limits<double>::infinity();
-    NlohmannJsonAdapter adapterPosInf(docWithPosInf);
-    EXPECT_FALSE(validator.validate(schema, adapterPosInf, nullptr))
-        << "Validation should fail for positive infinity (serializes to null)";
-
-    nlohmann::json docWithNegInf;
-    docWithNegInf["value"] = -std::numeric_limits<double>::infinity();
-    NlohmannJsonAdapter adapterNegInf(docWithNegInf);
-    EXPECT_FALSE(validator.validate(schema, adapterNegInf, nullptr))
-        << "Validation should fail for negative infinity (serializes to null)";
+        double value = 0.0;
+        ASSERT_TRUE(NlohmannJsonAdapter(document["value"]).getDouble(value));
+        if (std::isnan(input)) {
+            EXPECT_TRUE(std::isnan(value));
+        } else {
+            EXPECT_EQ(input, value);
+        }
+    }
 
     nlohmann::json docWithNull;
     docWithNull["value"] = nullptr;
@@ -184,7 +181,7 @@ TEST_F(TestNlohmannJsonAdapter, NonFiniteNumbersRejected)
         << "Validation should pass for very large but finite number";
 }
 
-TEST_F(TestNlohmannJsonAdapter, NonFiniteNumbersRejectedEvenWhenNullAllowed)
+TEST_F(TestNlohmannJsonAdapter, NonFiniteValuesAreRejectedAsNull)
 {
     using namespace valijson;
     using namespace valijson::adapters;
@@ -192,7 +189,7 @@ TEST_F(TestNlohmannJsonAdapter, NonFiniteNumbersRejectedEvenWhenNullAllowed)
     nlohmann::json schemaJson = {
         {"type", "object"},
         {"properties", {
-            {"value", {{"type", nlohmann::json::array({"number", "null"})}}}
+            {"value", {{"type", "null"}}}
         }},
         {"required", nlohmann::json::array({"value"})}
     };
@@ -203,15 +200,17 @@ TEST_F(TestNlohmannJsonAdapter, NonFiniteNumbersRejectedEvenWhenNullAllowed)
     parser.populateSchema(schemaAdapter, schema);
     Validator validator(Validator::kStrongTypes);
 
-    nlohmann::json docWithNaN;
-    docWithNaN["value"] = std::numeric_limits<double>::quiet_NaN();
-    NlohmannJsonAdapter adapterNaN(docWithNaN);
-    EXPECT_TRUE(validator.validate(schema, adapterNaN, nullptr))
-        << "NaN should pass validation when null is allowed";
+    using Limits = std::numeric_limits<double>;
+    for (const double input : {Limits::quiet_NaN(), Limits::infinity(), -Limits::infinity()}) {
+        SCOPED_TRACE(input);
+        const nlohmann::json document = {{"value", input}};
+        EXPECT_FALSE(validator.validate(schema, NlohmannJsonAdapter(document), nullptr));
 
-    nlohmann::json docWithInf;
-    docWithInf["value"] = std::numeric_limits<double>::infinity();
-    NlohmannJsonAdapter adapterInf(docWithInf);
-    EXPECT_TRUE(validator.validate(schema, adapterInf, nullptr))
-        << "Infinity should pass validation when null is allowed";
+        const auto roundTripped = nlohmann::json::parse(document.dump());
+        EXPECT_TRUE(validator.validate(schema, NlohmannJsonAdapter(roundTripped), nullptr));
+    }
+
+    nlohmann::json docWithNull;
+    docWithNull["value"] = nullptr;
+    EXPECT_TRUE(validator.validate(schema, NlohmannJsonAdapter(docWithNull), nullptr));
 }

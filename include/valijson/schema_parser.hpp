@@ -1,8 +1,10 @@
 #pragma once
 
+#include <algorithm>
 #include <functional>
 #include <iostream>
 #include <optional>
+#include <utility>
 #include <vector>
 
 #include <valijson/constraints/concrete_constraints.hpp>
@@ -44,7 +46,37 @@ public:
      * @param  version  Version of JSON Schema that will be expected
      */
     explicit SchemaParser(const Version version = kDraft7)
-      : m_version(version) { }
+      : m_version(version),
+        m_integralNumbersAreIntegers(version != kDraft3 && version != kDraft4) { }
+
+    /**
+     * @brief  Return whether a number with a zero fractional part, such as
+     *         1.0, satisfies the 'integer' type
+     */
+    bool getIntegralNumbersAreIntegers() const
+    {
+        return m_integralNumbersAreIntegers;
+    }
+
+    /**
+     * @brief  Set whether a number with a zero fractional part, such as 1.0,
+     *         satisfies the 'integer' type in schemas parsed after this call
+     *
+     * JSON Schema Draft 6 and later consider such a number to be an integer,
+     * while drafts 3 and 4 only consider a number written without a fraction
+     * or exponent part to be an integer. The default follows the version of
+     * JSON Schema that the parser was constructed with. Setting this to true
+     * for drafts 3 and 4 accepts 1.0 as an integer, as in v1.1.1.
+     *
+     * With weak types, 1.0 satisfies the 'integer' type regardless of this
+     * setting.
+     *
+     * @param  integralNumbersAreIntegers  whether 1.0 is an integer
+     */
+    void setIntegralNumbersAreIntegers(bool integralNumbersAreIntegers)
+    {
+        m_integralNumbersAreIntegers = integralNumbersAreIntegers;
+    }
 
     /**
      * @brief  Release memory associated with custom ConstraintBuilders
@@ -119,11 +151,12 @@ public:
 
         typename DocumentCache<AdapterType>::Type docCache;
         SchemaRegistry schemaRegistry;
+        FollowedReferences followedReferences;
 #if VALIJSON_USE_EXCEPTIONS
         try {
 #endif
             resolveThenPopulateSchema(schema, node, node, schema, std::optional<std::string>(), "", fetchDoc, nullptr,
-                    nullptr, docCache, schemaRegistry);
+                    nullptr, docCache, schemaRegistry, followedReferences);
 #if VALIJSON_USE_EXCEPTIONS
         } catch (...) {
             freeDocumentCache<AdapterType>(docCache, freeDoc);
@@ -149,6 +182,11 @@ private:
         typedef std::map<std::string, const DocumentType*> Type;
     };
 
+    /// JSON References that have been followed while resolving a chain of
+    /// JSON References, each with the resolution scope it was found in
+    typedef std::vector<std::pair<std::optional<std::string>, std::string>>
+        FollowedReferences;
+
     /**
      * @brief  Free memory used by fetched documents
      *
@@ -167,6 +205,50 @@ private:
         for (const typename DocCacheType::value_type &v : docCache) {
             freeDoc(v.second);
         }
+    }
+
+    /**
+     * @brief  Return a remote document, fetching it if it is not cached yet
+     *
+     * Each document is fetched at most once, so that every fetched document
+     * is in the cache, and is freed by freeDocumentCache().
+     *
+     * @param  uri       URI of the document
+     * @param  fetchDoc  function to fetch the document
+     * @param  docCache  cache of fetched documents
+     *
+     * @return pointer to the document, owned by the cache
+     */
+    template<typename AdapterType>
+    const typename DocumentCache<AdapterType>::DocumentType * fetchDocument(
+        const std::string &uri,
+        const typename FunctionPtrs<AdapterType>::FetchDoc fetchDoc,
+        typename DocumentCache<AdapterType>::Type &docCache)
+    {
+        // Have we seen this document before?
+        const typename DocumentCache<AdapterType>::Type::const_iterator
+                docCacheItr = docCache.find(uri);
+        if (docCacheItr != docCache.end()) {
+            return docCacheItr->second;
+        }
+
+        if (!fetchDoc) {
+            throwRuntimeError("Fetching of remote JSON References not enabled.");
+        }
+
+        // Returns a pointer to the remote document that was retrieved, or
+        // null if retrieval failed. This class will take ownership of the
+        // pointer, and call freeDoc when it is no longer needed.
+        const typename DocumentCache<AdapterType>::DocumentType *newDoc = fetchDoc(uri);
+
+        // Can't proceed without the remote document
+        if (!newDoc) {
+            throwRuntimeError("Failed to fetch referenced schema document: " + uri);
+        }
+
+        docCache.emplace(uri, newDoc);
+
+        return newDoc;
     }
 
     /**
@@ -610,6 +692,14 @@ private:
             return registeredPtr;
         }
 
+        // A chain of JSON References, whether within the current document or
+        // across remote documents, that leads back to a reference that has
+        // already been followed would never reach a concrete schema
+        if (std::find(newRegistryKeys.begin(), newRegistryKeys.end(),
+                      queryKey) != newRegistryKeys.end()) {
+            throwRuntimeError("found cycle while resolving JSON reference");
+        }
+
         if (actualDocumentUri && (!currentScope || *actualDocumentUri != *currentScope)) {
             std::string registeredPath;
             std::optional<std::string> registeredScope;
@@ -641,36 +731,8 @@ private:
                 return subschema;
             }
 
-            const typename FunctionPtrs<AdapterType>::DocumentType *newDoc = nullptr;
-
-            // Have we seen this document before?
-            typename DocumentCache<AdapterType>::Type::iterator docCacheItr =
-                    docCache.find(*actualDocumentUri);
-            if (docCacheItr == docCache.end()) {
-                // Resolve reference against remote document
-                if (!fetchDoc) {
-                    throwRuntimeError("Fetching of remote JSON References not enabled.");
-                }
-
-                // Returns a pointer to the remote document that was
-                // retrieved, or null if retrieval failed. This class
-                // will take ownership of the pointer, and call freeDoc
-                // when it is no longer needed.
-                newDoc = fetchDoc(*actualDocumentUri);
-
-                // Can't proceed without the remote document
-                if (!newDoc) {
-                    throwRuntimeError("Failed to fetch referenced schema document: " + *actualDocumentUri);
-                }
-
-                typedef typename DocumentCache<AdapterType>::Type::value_type
-                        DocCacheValueType;
-
-                docCache.insert(DocCacheValueType(*actualDocumentUri, newDoc));
-
-            } else {
-                newDoc = docCacheItr->second;
-            }
+            const typename FunctionPtrs<AdapterType>::DocumentType *newDoc =
+                    fetchDocument<AdapterType>(*actualDocumentUri, fetchDoc, docCache);
 
             const AdapterType newRootNode(*newDoc);
 
@@ -687,10 +749,6 @@ private:
                     actualDocumentUri, actualJsonPointer, fetchDoc, parentSubschema,
                     ownName, docCache, schemaRegistry, newRegistryKeys);
 
-        }
-
-        if (std::find(newRegistryKeys.begin(), newRegistryKeys.end(), queryKey) != newRegistryKeys.end()) {
-            throwRuntimeError("found cycle while resolving JSON reference");
         }
 
         // JSON References in nested schema will be resolved relative to the
@@ -1224,6 +1282,8 @@ private:
      *                        the 'required' keyword in Draft 3
      * @param  docCache       Cache of resolved and fetched remote documents
      * @param  schemaRegistry Registry of populated schemas
+     * @param  followedReferences  JSON References followed so far in the
+     *                        current chain, used to detect cycles
      */
     template<typename AdapterType>
     void resolveThenPopulateSchema(
@@ -1237,7 +1297,8 @@ private:
         const Subschema *parentSchema,
         const std::string *ownName,
         typename DocumentCache<AdapterType>::Type &docCache,
-        SchemaRegistry &schemaRegistry)
+        SchemaRegistry &schemaRegistry,
+        FollowedReferences &followedReferences)
     {
         std::string jsonRef;
         if (!extractJsonReference(node, jsonRef)) {
@@ -1245,6 +1306,16 @@ private:
                     ownName, docCache, schemaRegistry);
             return;
         }
+
+        // A chain of JSON References that leads back to a reference that has
+        // already been followed would never reach a concrete schema
+        auto followedReference = std::make_pair(currentScope, jsonRef);
+        if (std::find(followedReferences.begin(), followedReferences.end(),
+                      followedReference) != followedReferences.end()) {
+            throwRuntimeError("found cycle while resolving JSON reference \"" +
+                              jsonRef + "\"");
+        }
+        followedReferences.push_back(std::move(followedReference));
 
         // Returns a document URI if the reference points somewhere
         // other than the current document
@@ -1272,7 +1343,7 @@ private:
                 resolveThenPopulateSchema(rootSchema, registeredRoot,
                         registeredRoot, subschema, registeredScope,
                         "", fetchDoc, parentSchema, ownName,
-                        docCache, schemaRegistry);
+                        docCache, schemaRegistry, followedReferences);
                 return;
             }
         }
@@ -1293,36 +1364,24 @@ private:
                 resolveThenPopulateSchema(rootSchema, registeredRoot,
                         referencedAdapter, subschema, registeredScope,
                         actualJsonPointer, fetchDoc,
-                        parentSchema, ownName, docCache, schemaRegistry);
+                        parentSchema, ownName, docCache, schemaRegistry,
+                        followedReferences);
                 return;
             }
 
             // Resolve reference against remote document
-            if (!fetchDoc) {
-                throwRuntimeError("Fetching of remote JSON References not enabled.");
-            }
-
-            const typename DocumentCache<AdapterType>::DocumentType *newDoc = fetchDoc(*actualDocumentUri);
-
-            // Can't proceed without the remote document
-            if (!newDoc) {
-                throwRuntimeError("Failed to fetch referenced schema document: " + *actualDocumentUri);
-            }
-
-            // Add to document cache
-            typedef typename DocumentCache<AdapterType>::Type::value_type DocCacheValueType;
-
-            docCache.insert(DocCacheValueType(*actualDocumentUri, newDoc));
+            const typename DocumentCache<AdapterType>::DocumentType *newDoc =
+                    fetchDocument<AdapterType>(*actualDocumentUri, fetchDoc, docCache);
 
             const AdapterType newRootNode(*newDoc);
 
             const AdapterType &referencedAdapter =
                 internal::json_pointer::resolveJsonPointerStrict(newRootNode, actualJsonPointer);
 
-            // TODO: Need to detect degenerate circular references
             resolveThenPopulateSchema(rootSchema, newRootNode, referencedAdapter,
                     subschema, actualDocumentUri, actualJsonPointer, fetchDoc,
-                    parentSchema, ownName, docCache, schemaRegistry);
+                    parentSchema, ownName, docCache, schemaRegistry,
+                    followedReferences);
 
         } else if (!actualJsonPointer.empty()) {
             const AdapterType &referencedAdapter =
@@ -1334,7 +1393,8 @@ private:
 
             resolveThenPopulateSchema(rootSchema, rootNode, referencedAdapter,
                     subschema, referencedScope, actualJsonPointer, fetchDoc,
-                    parentSchema, ownName, docCache, schemaRegistry);
+                    parentSchema, ownName, docCache, schemaRegistry,
+                    followedReferences);
         } else {
             throwRuntimeError("Cannot resolve reference \"" + jsonRef + "\".");
         }
@@ -2583,6 +2643,8 @@ private:
 
         TypeConstraint constraint;
 
+        constraint.setIntegralNumbersAreIntegers(m_integralNumbersAreIntegers);
+
         if (node.maybeString()) {
             const TypeConstraint::JsonType type = TypeConstraint::jsonTypeFromString(node.getString());
             if (type == TypeConstraint::kAny && m_version == kDraft4) {
@@ -2656,6 +2718,9 @@ private:
 
     /// Version of JSON Schema that should be expected when parsing
     Version m_version;
+
+    /// Whether a number with a zero fractional part satisfies 'integer'
+    bool m_integralNumbersAreIntegers;
 };
 
 }  // namespace valijson

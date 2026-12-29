@@ -1,0 +1,34 @@
+{
+    "tests": [
+        {
+            "description": "location-independent identifier in a schema whose base URI has no path",
+            "compatibility": "6,<=7",
+            "schema": {
+                "$id": "http://example.com",
+                "allOf": [{ "$ref": "#foo" }],
+                "definitions": {
+                    "a": { "$id": "#foo", "type": "integer" }
+                }
+            },
+            "tests": [
+                { "description": "an integer is valid", "data": 1, "valid": true },
+                { "description": "a string is invalid", "data": "x", "valid": false }
+            ]
+        },
+        {
+            "description": "location-independent identifier in a schema whose base URI has a query",
+            "compatibility": "6,<=7",
+            "schema": {
+                "$id": "http://example.com/root.json?version=1",
+                "allOf": [{ "$ref": "#foo" }],
+                "definitions": {
+                    "a": { "$id": "#foo", "type": "integer" }
+                }
+            },
+            "tests": [
+                { "description": "an integer is valid", "data": 1, "valid": true },
+                { "description": "a string is invalid", "data": "x", "valid": false }
+            ]
+        }
+    ]
+}

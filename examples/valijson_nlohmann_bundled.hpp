@@ -1822,6 +1822,145 @@ std::string nodeTypeAsString(const AdapterType &node) {
 } // end namespace valijson
 #pragma once
 
+#include <cstddef>
+#include <cstring>
+#include <string>
+
+namespace valijson {
+namespace internal {
+
+namespace detail {
+
+/// VCHAR / WSP, as defined in RFC 5234, appendix B.1
+inline bool isEmailVisibleOrWhitespace(const char c)
+{
+    return (c >= 33 && c <= 126) || c == ' ' || c == '\t';
+}
+
+/// atext, as defined in RFC 5322, section 3.2.3
+inline bool isEmailAtext(const char c)
+{
+    return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+           (c >= '0' && c <= '9') ||
+           (c != '\0' && std::strchr("!#$%&'*+-/=?^_`{|}~", c) != nullptr);
+}
+
+/**
+ * @brief  Check that the range [begin, end) is a dot-atom-text, as defined in
+ *         RFC 5322, section 3.2.3
+ *
+ * A dot-atom-text consists of one or more atoms separated by single dots, and
+ * does not start or end with a dot.
+ */
+inline bool isEmailDotAtom(const std::string &s, size_t begin, size_t end)
+{
+    if (begin >= end || s[begin] == '.' || s[end - 1] == '.') {
+        return false;
+    }
+
+    for (size_t i = begin; i < end; ++i) {
+        if (s[i] == '.') {
+            if (s[i - 1] == '.') {
+                return false;
+            }
+        } else if (!isEmailAtext(s[i])) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
+/**
+ * @brief  Check that the range [begin, end) is a quoted-string, as defined in
+ *         RFC 5322, section 3.2.4
+ *
+ * The content of a quoted-string consists of printable US-ASCII characters
+ * other than '"' and '\', whitespace, and quoted pairs.
+ */
+inline bool isEmailQuotedString(const std::string &s, const size_t begin,
+                                const size_t end)
+{
+    if (end - begin < 2 || s[begin] != '"' || s[end - 1] != '"') {
+        return false;
+    }
+
+    for (size_t i = begin + 1; i < end - 1; ++i) {
+        const char c = s[i];
+        if (c == '\\') {
+            // quoted-pair = "\" ( VCHAR / WSP )
+            if (++i >= end - 1) {
+                return false;
+            }
+            if (!isEmailVisibleOrWhitespace(s[i])) {
+                return false;
+            }
+        } else if (c == '"' || !isEmailVisibleOrWhitespace(c)) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
+/**
+ * @brief  Check that the range [begin, end) is a domain-literal, as defined in
+ *         RFC 5322, section 3.4.1
+ *
+ * A domain-literal is enclosed in square brackets and consists of printable
+ * US-ASCII characters other than '[', ']' and '\'.
+ */
+inline bool isEmailDomainLiteral(const std::string &s, size_t begin, size_t end)
+{
+    if (end - begin < 2 || s[begin] != '[' || s[end - 1] != ']') {
+        return false;
+    }
+
+    for (size_t i = begin + 1; i < end - 1; ++i) {
+        const char c = s[i];
+        if (c < 33 || c > 126 || c == '[' || c == ']' || c == '\\') {
+            return false;
+        }
+    }
+
+    return true;
+}
+
+} // namespace detail
+
+/**
+ * @brief  Check whether a string is an e-mail address, as defined by the
+ *         addr-spec production in RFC 5322, section 3.4.1
+ *
+ * The local part is either a dot-atom or a quoted string, and the domain is
+ * either a dot-atom or a domain literal. Comments and folding whitespace are
+ * not permitted. Characters outside of US-ASCII are not permitted.
+ *
+ * @param  s  string to check, which may contain embedded null bytes
+ *
+ * @return \c true if \p s is an e-mail address
+ */
+inline bool isEmail(const std::string &s)
+{
+    // The domain cannot contain '@', so the last '@' separates the local part
+    // from the domain
+    const size_t at = s.rfind('@');
+    if (at == std::string::npos || at == 0 || at + 1 >= s.size()) {
+        return false;
+    }
+
+    const bool localPartValid = detail::isEmailDotAtom(s, 0, at) ||
+                                detail::isEmailQuotedString(s, 0, at);
+    const bool domainValid = detail::isEmailDotAtom(s, at + 1, s.size()) ||
+                             detail::isEmailDomainLiteral(s, at + 1, s.size());
+
+    return localPartValid && domainValid;
+}
+
+} // namespace internal
+} // namespace valijson
+#pragma once
+
 
 namespace valijson {
 namespace adapters {
@@ -2081,7 +2220,6 @@ inline bool isIpv6Address(const std::string &s)
 #pragma once
 
 #include <algorithm>
-#include <cerrno>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
@@ -2133,16 +2271,30 @@ inline char decodePercentEncodedChar(const std::string &digits)
                 "expected two characters");
     }
 
-    errno = 0;
-    const char *begin = digits.c_str();
-    char *end = nullptr;
-    const unsigned long value = strtoul(begin, &end, 16);
-    if (end != begin && *end != '\0') {
+    // strtoul() would also accept leading whitespace and a sign, and
+    // reports no conversion for input such as "zz"; require exactly two
+    // hexadecimal digits instead.
+    const auto hexValue = [](char c) -> int {
+        if (c >= '0' && c <= '9') {
+            return c - '0';
+        }
+        if (c >= 'a' && c <= 'f') {
+            return c - 'a' + 10;
+        }
+        if (c >= 'A' && c <= 'F') {
+            return c - 'A' + 10;
+        }
+        return -1;
+    };
+
+    const int high = hexValue(digits[0]);
+    const int low = hexValue(digits[1]);
+    if (high < 0 || low < 0) {
         throwRuntimeError("Failed to decode %-encoded character '" +
                 digits + "'");
     }
 
-    return char(value);
+    return char(high * 16 + low);
 }
 
 /**
@@ -2275,7 +2427,17 @@ inline AdapterType resolveJsonPointer(
 #if VALIJSON_USE_EXCEPTIONS
         try {
 #endif
-            // Fragment must be non-negative integer
+            // Fragment must be non-negative integer. std::stoul() alone
+            // would accept leading whitespace, a sign, and trailing
+            // characters (for example "1abc" or "-0"), so require the
+            // whole token to consist of decimal digits first.
+            if (referenceToken.empty() ||
+                referenceToken.find_first_not_of("0123456789") !=
+                        std::string::npos) {
+                throwRuntimeError("Expected reference token to contain a "
+                        "non-negative integer to identify an element in the "
+                        "current array; actual token: " + referenceToken);
+            }
             const uint64_t index = std::stoul(referenceToken);
             typedef typename AdapterType::Array Array;
             const Array arr = node.asArray();
@@ -2723,6 +2885,8 @@ inline bool hasRepeatedQuantifier(const std::string &pattern)
 #pragma once
 
 #include <algorithm>
+#include <cstddef>
+#include <cstring>
 #include <optional>
 #include <string>
 #include <vector>
@@ -2733,25 +2897,51 @@ namespace internal {
 namespace uri {
 
 /**
- * @brief  Check whether a URI is absolute, returns pos just past end if found
+ * @brief  Find the end of the scheme of a URI, as defined in RFC 3986,
+ *         section 3.1
+ *
+ * A scheme consists of a letter followed by any number of letters, digits,
+ * '+', '-' and '.' characters, and is terminated by ':'.
+ *
+ * @param  uri  URI to check
+ *
+ * @return position of the ':' that terminates the scheme, if \p uri starts
+ *         with a scheme
  */
-inline std::optional<size_t> parseScheme(const std::string &uri)
+inline std::optional<size_t> findSchemeEnd(const std::string &uri)
 {
-    constexpr auto marker = "://";
+    const auto isAlpha = [](char c) {
+        return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z');
+    };
 
-    const auto pos = uri.find(marker);
+    if (uri.empty() || !isAlpha(uri[0])) {
+        return std::nullopt;
+    }
 
-    return pos == std::string::npos
-        ? std::nullopt
-        : std::make_optional<size_t>(pos + 3);
+    for (size_t i = 1; i < uri.size(); ++i) {
+        const char c = uri[i];
+        if (c == ':') {
+            return i;
+        }
+        if (!isAlpha(c) && (c < '0' || c > '9') && c != '+' && c != '-' &&
+            c != '.') {
+            return std::nullopt;
+        }
+    }
+
+    return std::nullopt;
 }
 
 /**
-  * @brief  Check whether a URI is absolute
-  */
+ * @brief  Check whether a URI is absolute, i.e. whether it starts with a
+ *         scheme
+ *
+ * URIs do not need an authority to be absolute, so this includes URIs such as
+ * 'tag:example.com,2025:schema' and 'urn:example:schema'.
+ */
 inline bool isUriAbsolute(const std::string &uri)
 {
-    return parseScheme(uri).has_value();
+    return findSchemeEnd(uri).has_value();
 }
 
 /**
@@ -2762,110 +2952,145 @@ inline bool isUriAbsolute(const std::string &uri)
  * Example: urn:isbn:978-3-16-148410-0
  */
 inline bool isUrn(const std::string &documentUri) {
-  static const internal::regex pattern(
-      "^((urn)|(URN)):(?!urn:)([a-zA-Z0-9][a-zA-Z0-9-]{1,31})(:[-a-zA-Z0-9\\\\._~%!$&'()\\/*+,;=]+)+(\\?[-a-zA-Z0-9\\\\._~%!$&'()\\/*+,;:=]+){0,1}(#[-a-zA-Z0-9\\\\._~%!$&'()\\/*+,;:=]+){0,1}$");
+    static const internal::regex pattern(
+        R"(^((urn)|(URN)):(?!urn:)([a-zA-Z0-9][a-zA-Z0-9-]{1,31})(:[-a-zA-Z0-9\\._~%!$&'()\/*+,;=]+)+(\?[-a-zA-Z0-9\\._~%!$&'()\/*+,;:=]+){0,1}(#[-a-zA-Z0-9\\._~%!$&'()\/*+,;:=]+){0,1}$)");
 
-  return internal::regex_match(documentUri, pattern);
+    return internal::regex_match(documentUri, pattern);
+}
+
+namespace detail {
+
+/// Components of a URI reference, as defined in RFC 3986, section 3
+struct UriComponents
+{
+    std::optional<std::string> scheme;
+    std::optional<std::string> authority;
+    std::string path;
+    std::optional<std::string> query;
+    std::optional<std::string> fragment;
+};
+
+/**
+ * @brief  Split a URI reference into its components (RFC 3986, appendix B)
+ */
+inline UriComponents splitUri(const std::string &uri)
+{
+    UriComponents components;
+    size_t pos = 0;
+
+    if (const auto schemeEnd = findSchemeEnd(uri)) {
+        components.scheme = uri.substr(0, *schemeEnd);
+        pos = *schemeEnd + 1;
+    }
+
+    if (uri.compare(pos, 2, "//") == 0) {
+        const size_t authorityEnd = std::min(uri.find_first_of("/?#", pos + 2), uri.size());
+        components.authority = uri.substr(pos + 2, authorityEnd - pos - 2);
+        pos = authorityEnd;
+    }
+
+    const size_t pathEnd = std::min(uri.find_first_of("?#", pos), uri.size());
+    components.path = uri.substr(pos, pathEnd - pos);
+    pos = pathEnd;
+
+    if (pos < uri.size() && uri[pos] == '?') {
+        const size_t queryEnd = std::min(uri.find('#', pos), uri.size());
+        components.query = uri.substr(pos + 1, queryEnd - pos - 1);
+        pos = queryEnd;
+    }
+
+    if (pos < uri.size() && uri[pos] == '#') {
+        components.fragment = uri.substr(pos + 1);
+    }
+
+    return components;
 }
 
 /**
- * Resolve a relative URI reference within a given scope.
+ * @brief  Recompose a URI reference from its components (RFC 3986, section
+ *         5.3)
  */
-inline std::string resolveRelativeUri(
-        const std::string &resolutionScope,
-        const std::string &relativeUri)
+inline std::string joinUri(const UriComponents &components)
 {
-    // Trivial case: There is no relative URI to resolve
-    if (relativeUri.empty()) {
-        return resolutionScope;
+    std::string uri;
+    if (components.scheme) {
+        uri += *components.scheme + ':';
+    }
+    if (components.authority) {
+        uri += "//" + *components.authority;
+    }
+    uri += components.path;
+    if (components.query) {
+        uri += '?' + *components.query;
+    }
+    if (components.fragment) {
+        uri += '#' + *components.fragment;
     }
 
-    // Trivial case: The relative URI is actually absolute, or is a URN
-    if (isUriAbsolute(relativeUri) || isUrn(relativeUri)) {
-        return relativeUri;
-    }
+    return uri;
+}
 
-    const auto schemeEnd = parseScheme(resolutionScope);
-    std::string schemeAndAuthority;
-    std::string basePath;
-    if (schemeEnd.has_value()) {
-        // Extract scheme+authority, e.g. http://userinfo@example.com:8080
-        const auto authorityEnd = resolutionScope.find('/', *schemeEnd);
-        schemeAndAuthority = resolutionScope.substr(0, authorityEnd);
-
-        // Assume path starts immediately after scheme+authority
-        const std::string::size_type pathStart = schemeAndAuthority.size();
-
-        // Extract base path from resolution scope, or use '/' as default
-        basePath = pathStart < resolutionScope.size()
-                ? resolutionScope.substr(pathStart)
-                : "/";
-    } else {
-        // A relative resolution scope still represents a URI path. Relative
-        // references replace its final path segment rather than being appended
-        // directly to the complete filename.
-        basePath = resolutionScope;
-    }
-
-    // Strip everything after fragment marker if present
-    const std::string::size_type baseFragmentPos = basePath.find('#');
-    if (baseFragmentPos != std::string::npos) {
-        basePath.erase(baseFragmentPos);
-    }
-
-    // Strip everything after query marker if present (we need both)
-    const std::string::size_type baseQueryPos = basePath.find('?');
-    if (baseQueryPos != std::string::npos) {
-        basePath.erase(baseQueryPos);
-    }
-
-    // Next two cases...
-    if (!relativeUri.empty()) {
-        // Relative URI is just a fragment OR a query
-        if ((relativeUri[0] == '#') || relativeUri[0] == '?') {
-            // Append it to the scheme+authority and clean base path
-            return schemeAndAuthority + basePath + relativeUri;
+/**
+ * @brief  Remove '.' and '..' segments from an absolute path, as defined in
+ *         RFC 3986, section 5.2.4
+ *
+ * Empty segments are significant, so they are kept.
+ *
+ * @param  path  path starting with '/'
+ */
+inline std::string removeDotSegments(const std::string &path)
+{
+    std::vector<std::string> segments;
+    bool trailingSlash = false;
+    size_t start = 1;
+    while (true) {
+        const size_t end = std::min(path.find('/', start), path.size());
+        const bool last = end == path.size();
+        const std::string segment = path.substr(start, end - start);
+        if (segment == "." || segment == "..") {
+            if (segment == ".." && !segments.empty()) {
+                segments.pop_back();
+            }
+            trailingSlash = last;
+        } else {
+            segments.push_back(segment);
+            trailingSlash = false;
         }
+        if (last) {
+            break;
+        }
+        start = end + 1;
     }
 
-    // Split the relative URI into path and suffix components
-    std::string relativePath = relativeUri;
-    std::string suffix;
-    const std::string::size_type relativeFragmentPos = relativePath.find('#');
-    const std::string::size_type relativeQueryPos = relativePath.find('?');
-    const std::string::size_type suffixPos =
-            relativeFragmentPos == std::string::npos ? relativeQueryPos :
-            relativeQueryPos == std::string::npos ? relativeFragmentPos :
-            std::min(relativeFragmentPos, relativeQueryPos);
-    if (suffixPos != std::string::npos) {
-        suffix = relativePath.substr(suffixPos);
-        relativePath.erase(suffixPos);
+    std::string output;
+    for (const std::string &segment : segments) {
+        output += '/';
+        output += segment;
+    }
+    if (output.empty() || trailingSlash) {
+        output += '/';
     }
 
-    // Merged path can be constructed in two ways
-    std::string mergedPath;
-    if (!relativePath.empty() && relativePath[0] == '/') {
-        // Case 1: Relative path starts with `/` so we can use it as-is
-        mergedPath = relativePath;
-    } else {
-        // Case 2: We need to join the base path and relative path, which we do by
-        // stripping the base path of any segment after its last slash
-        const std::string::size_type lastSlashPos = basePath.find_last_of('/');
-        mergedPath = lastSlashPos == std::string::npos
-                ? relativePath
-                : basePath.substr(0, lastSlashPos + 1) + relativePath;
-    }
+    return output;
+}
 
-    // Resolve relative path segments
-    const bool absolutePath = !mergedPath.empty() && mergedPath[0] == '/';
+/**
+ * @brief  Normalise '.' and '..' segments of a relative path
+ *
+ * Valijson also resolves references against relative resolution scopes, such
+ * as the relative path of a schema file, which RFC 3986 does not define.
+ * Leading '..' segments are kept, so that the path stays relative.
+ */
+inline std::string normaliseRelativePath(const std::string &path)
+{
     std::vector<std::string> segments;
     std::string segment;
-    for (const char c : mergedPath) {
+    for (const char c : path) {
         if (c == '/') {
             if (segment == "..") {
                 if (!segments.empty() && segments.back() != "..") {
                     segments.pop_back();
-                } else if (!absolutePath) {
+                } else {
                     segments.push_back(segment);
                 }
             } else if (!segment.empty() && segment != ".") {
@@ -2879,31 +3104,621 @@ inline std::string resolveRelativeUri(
     if (segment == "..") {
         if (!segments.empty() && segments.back() != "..") {
             segments.pop_back();
-        } else if (!absolutePath) {
+        } else {
             segments.push_back(segment);
         }
     } else if (!segment.empty() && segment != ".") {
         segments.push_back(segment);
     }
 
-    // Generate final normalised path
-    std::string normalisedPath = absolutePath ? "/" : "";
+    std::string normalisedPath;
     for (auto itr = segments.begin(); itr != segments.end(); ++itr) {
         if (itr != segments.begin()) {
-            normalisedPath += "/";
+            normalisedPath += '/';
         }
         normalisedPath += *itr;
     }
-    if (!mergedPath.empty() && mergedPath[mergedPath.size() - 1] == '/' &&
+
+    // A path ending in '/' or in a '.' or '..' segment keeps its trailing slash
+    const bool endsWithDotSegment = (segment == "." || segment == "..") &&
+            path.size() > segment.size();
+    const bool trailingSlash = (!path.empty() && path[path.size() - 1] == '/') ||
+            endsWithDotSegment;
+    if (trailingSlash &&
             (normalisedPath.empty() || normalisedPath[normalisedPath.size() - 1] != '/')) {
-        normalisedPath += "/";
+        normalisedPath += '/';
     }
 
-    // Construct final URI
-    return schemeAndAuthority + normalisedPath + suffix;
+    return normalisedPath;
+}
+
+inline std::string removeDotSegmentsFromPath(const std::string &path)
+{
+    return !path.empty() && path[0] == '/'
+            ? removeDotSegments(path)
+            : normaliseRelativePath(path);
+}
+
+} // namespace detail
+
+/**
+ * Resolve a relative URI reference within a given scope, as defined in
+ * RFC 3986, section 5.2.
+ *
+ * Absolute references, including URNs, are returned as-is. The resolution
+ * scope may also be relative, e.g. the relative path of a schema file, in
+ * which case the result stays relative.
+ */
+inline std::string resolveRelativeUri(
+        const std::string &resolutionScope,
+        const std::string &relativeUri)
+{
+    if (isUriAbsolute(relativeUri) || isUrn(relativeUri)) {
+        return relativeUri;
+    }
+
+    const detail::UriComponents base = detail::splitUri(resolutionScope);
+    const detail::UriComponents reference = detail::splitUri(relativeUri);
+
+    detail::UriComponents target;
+    target.scheme = base.scheme;
+    target.fragment = reference.fragment;
+
+    if (reference.authority) {
+        target.authority = reference.authority;
+        target.path = detail::removeDotSegmentsFromPath(reference.path);
+        target.query = reference.query;
+    } else {
+        target.authority = base.authority;
+        if (reference.path.empty()) {
+            target.path = base.path;
+            target.query = reference.query ? reference.query : base.query;
+        } else {
+            if (reference.path[0] == '/') {
+                target.path = detail::removeDotSegmentsFromPath(reference.path);
+            } else {
+                // Merge paths (RFC 3986, section 5.2.3)
+                std::string merged;
+                if (base.authority && base.path.empty()) {
+                    merged = "/" + reference.path;
+                } else {
+                    const size_t lastSlash = base.path.rfind('/');
+                    merged = lastSlash == std::string::npos
+                            ? reference.path
+                            : base.path.substr(0, lastSlash + 1) + reference.path;
+                }
+                target.path = detail::removeDotSegmentsFromPath(merged);
+            }
+            target.query = reference.query;
+        }
+    }
+
+    // Keep the path from being read as an authority (RFC 3986, section 3.3)
+    // or its first segment as a scheme (RFC 3986, section 4.2)
+    if (!target.authority) {
+        if (target.path.compare(0, 2, "//") == 0) {
+            target.path = "/." + target.path;
+        } else if (!target.scheme &&
+                target.path.find(':') < target.path.find('/')) {
+            target.path = "./" + target.path;
+        }
+    }
+
+    return detail::joinUri(target);
+}
+
+namespace detail {
+
+inline bool isAlpha(char c)
+{
+    return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z');
+}
+
+inline bool isDigit(char c)
+{
+    return c >= '0' && c <= '9';
+}
+
+inline bool isHexDigit(char c)
+{
+    return isDigit(c) || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F');
+}
+
+/// unreserved = ALPHA / DIGIT / "-" / "." / "_" / "~"
+inline bool isUnreserved(char c)
+{
+    return isAlpha(c) || isDigit(c) || c == '-' || c == '.' || c == '_' ||
+           c == '~';
+}
+
+/// sub-delims = "!" / "$" / "&" / "'" / "(" / ")" / "*" / "+" / "," / ";" / "="
+inline bool isSubDelim(char c)
+{
+    switch (c) {
+    case '!':
+    case '$':
+    case '&':
+    case '\'':
+    case '(':
+    case ')':
+    case '*':
+    case '+':
+    case ',':
+    case ';':
+    case '=':
+        return true;
+    default:
+        return false;
+    }
+}
+
+/**
+ * @brief  Check that the range [begin, end) consists only of unreserved
+ *         characters, sub-delims, percent-encoded octets and the characters
+ *         in \p extra
+ */
+inline bool isEncodedRange(const std::string &s, size_t begin, size_t end,
+                           const char *extra)
+{
+    for (size_t i = begin; i < end; ++i) {
+        const char c = s[i];
+        if (c == '%') {
+            if (end - i < 3 || !isHexDigit(s[i + 1]) || !isHexDigit(s[i + 2])) {
+                return false;
+            }
+            i += 2;
+        } else if (!isUnreserved(c) && !isSubDelim(c) &&
+                   (c == '\0' || std::strchr(extra, c) == nullptr)) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
+/// IPvFuture = "v" 1*HEXDIG "." 1*( unreserved / sub-delims / ":" )
+inline bool isIpvFuture(const std::string &s)
+{
+    if (s.size() < 4 || (s[0] != 'v' && s[0] != 'V')) {
+        return false;
+    }
+
+    size_t i = 1;
+    while (i < s.size() && isHexDigit(s[i])) {
+        ++i;
+    }
+
+    if (i == 1 || i >= s.size() - 1 || s[i] != '.') {
+        return false;
+    }
+
+    for (++i; i < s.size(); ++i) {
+        if (!isUnreserved(s[i]) && !isSubDelim(s[i]) && s[i] != ':') {
+            return false;
+        }
+    }
+
+    return true;
+}
+
+/// authority = [ userinfo "@" ] host [ ":" port ]
+inline bool isAuthority(const std::string &s, size_t begin, size_t end)
+{
+    // userinfo = *( unreserved / pct-encoded / sub-delims / ":" )
+    const size_t at = s.find('@', begin);
+    if (at != std::string::npos && at < end) {
+        if (!isEncodedRange(s, begin, at, ":")) {
+            return false;
+        }
+        begin = at + 1;
+    }
+
+    size_t hostEnd = end;
+    if (begin < end && s[begin] == '[') {
+        // IP-literal = "[" ( IPv6address / IPvFuture ) "]"
+        const size_t close = s.find(']', begin);
+        if (close == std::string::npos || close >= end) {
+            return false;
+        }
+
+        const std::string literal = s.substr(begin + 1, close - begin - 1);
+        if (!isIpv6Address(literal) && !isIpvFuture(literal)) {
+            return false;
+        }
+
+        hostEnd = close + 1;
+        if (hostEnd < end && s[hostEnd] != ':') {
+            return false;
+        }
+    } else {
+        // reg-name = *( unreserved / pct-encoded / sub-delims ), which also
+        // covers IPv4address
+        const size_t colon = s.find(':', begin);
+        if (colon != std::string::npos && colon < end) {
+            hostEnd = colon;
+        }
+
+        if (!isEncodedRange(s, begin, hostEnd, "")) {
+            return false;
+        }
+    }
+
+    // port = *DIGIT
+    return hostEnd == end ||
+           std::all_of(s.begin() + static_cast<std::ptrdiff_t>(hostEnd + 1),
+                       s.begin() + static_cast<std::ptrdiff_t>(end), isDigit);
+}
+
+/**
+ * @brief  Check the part of a URI or relative reference that follows the
+ *         scheme
+ *
+ * Covers hier-part or relative-part, followed by optional query and fragment
+ * components. For relative references, the first path segment must not
+ * contain a colon (path-noscheme).
+ */
+inline bool isHierPartQueryFragment(const std::string &s, size_t begin,
+                                    bool relative)
+{
+    const size_t fragmentStart = s.find('#', begin);
+    const size_t end =
+        fragmentStart == std::string::npos ? s.size() : fragmentStart;
+
+    const size_t queryStart = s.find('?', begin);
+    const size_t pathEnd = (queryStart == std::string::npos || queryStart > end)
+                               ? end
+                               : queryStart;
+
+    // query = *( pchar / "/" / "?" )
+    if (pathEnd < end && !isEncodedRange(s, pathEnd + 1, end, ":@/?")) {
+        return false;
+    }
+
+    // fragment = *( pchar / "/" / "?" )
+    if (end < s.size() && !isEncodedRange(s, end + 1, s.size(), ":@/?")) {
+        return false;
+    }
+
+    size_t pathBegin = begin;
+    if (pathEnd - begin >= 2 && s[begin] == '/' && s[begin + 1] == '/') {
+        const size_t slash = s.find('/', begin + 2);
+        const size_t authorityEnd =
+            (slash == std::string::npos || slash > pathEnd) ? pathEnd : slash;
+        if (!isAuthority(s, begin + 2, authorityEnd)) {
+            return false;
+        }
+        pathBegin = authorityEnd;
+    } else if (relative && pathBegin < pathEnd && s[pathBegin] != '/') {
+        // path-noscheme: the first segment must not contain a colon
+        const size_t slash = s.find('/', pathBegin);
+        const size_t firstSegmentEnd =
+            (slash == std::string::npos || slash > pathEnd) ? pathEnd : slash;
+        const size_t colon = s.find(':', pathBegin);
+        if (colon != std::string::npos && colon < firstSegmentEnd) {
+            return false;
+        }
+    }
+
+    // path segments consist of pchar = unreserved / pct-encoded / sub-delims
+    // / ":" / "@", separated by "/"
+    return isEncodedRange(s, pathBegin, pathEnd, ":@/");
+}
+
+} // namespace detail
+
+/**
+ * @brief  Check whether a string is a URI, as defined in RFC 3986, section 3
+ *
+ * A URI must have a scheme. Characters outside of US-ASCII are not permitted
+ * and must be percent-encoded.
+ *
+ * @param  s  string to check
+ *
+ * @return \c true if \p s is a URI
+ */
+inline bool isUri(const std::string &s)
+{
+    // scheme = ALPHA *( ALPHA / DIGIT / "+" / "-" / "." )
+    if (s.empty() || !detail::isAlpha(s[0])) {
+        return false;
+    }
+
+    size_t i = 1;
+    while (i < s.size() && (detail::isAlpha(s[i]) || detail::isDigit(s[i]) ||
+                            s[i] == '+' || s[i] == '-' || s[i] == '.')) {
+        ++i;
+    }
+
+    if (i >= s.size() || s[i] != ':') {
+        return false;
+    }
+
+    return detail::isHierPartQueryFragment(s, i + 1, false);
+}
+
+/**
+ * @brief  Check whether a string is a URI reference, as defined in RFC 3986,
+ *         section 4.1
+ *
+ * A URI reference is either a URI or a relative reference.
+ *
+ * @param  s  string to check
+ *
+ * @return \c true if \p s is a URI reference
+ */
+inline bool isUriReference(const std::string &s)
+{
+    return isUri(s) || detail::isHierPartQueryFragment(s, 0, true);
 }
 
 } // namespace uri
+} // namespace internal
+} // namespace valijson
+#pragma once
+
+#include <cstddef>
+#include <cstdint>
+#include <string>
+
+namespace valijson {
+namespace internal {
+namespace uri_template {
+
+/**
+ * @brief  Determine whether a character is a hexadecimal digit
+ */
+inline bool isHexDigit(char c)
+{
+    return (c >= '0' && c <= '9') || (c >= 'A' && c <= 'F') ||
+           (c >= 'a' && c <= 'f');
+}
+
+/**
+ * @brief  Determine whether a pct-encoded triplet starts at a position
+ */
+inline bool isPctEncoded(const std::string &s, std::size_t i)
+{
+    return i + 2 < s.size() && s[i] == '%' && isHexDigit(s[i + 1]) &&
+           isHexDigit(s[i + 2]);
+}
+
+/**
+ * @brief  Decode a UTF-8 encoded code point
+ *
+ * @param  s          string to decode from
+ * @param  i          index of the first byte of the code point, which is
+ *                    advanced past its last byte if decoding succeeds
+ * @param  codePoint  set to the decoded code point
+ *
+ * @return \c true if a code point was decoded; \c false if the bytes are not
+ *         valid UTF-8, including overlong encodings and surrogates
+ */
+inline bool decodeUtf8(const std::string &s, std::size_t &i,
+                       std::uint32_t &codePoint)
+{
+    const auto byte = [&s](std::size_t index) {
+        return static_cast<unsigned char>(s[index]);
+    };
+
+    const unsigned char first = byte(i);
+    std::size_t length = 0;
+    std::uint32_t minimum = 0;
+    if (first < 0x80) {
+        codePoint = first;
+        i++;
+        return true;
+    } else if ((first & 0xE0) == 0xC0) {
+        length = 2;
+        minimum = 0x80;
+        codePoint = first & 0x1F;
+    } else if ((first & 0xF0) == 0xE0) {
+        length = 3;
+        minimum = 0x800;
+        codePoint = first & 0x0F;
+    } else if ((first & 0xF8) == 0xF0) {
+        length = 4;
+        minimum = 0x10000;
+        codePoint = first & 0x07;
+    } else {
+        return false;
+    }
+
+    if (i + length > s.size()) {
+        return false;
+    }
+
+    for (std::size_t j = 1; j < length; j++) {
+        if ((byte(i + j) & 0xC0) != 0x80) {
+            return false;
+        }
+        codePoint = (codePoint << 6) | (byte(i + j) & 0x3F);
+    }
+
+    if (codePoint < minimum || codePoint > 0x10FFFF ||
+        (codePoint >= 0xD800 && codePoint <= 0xDFFF)) {
+        return false;
+    }
+
+    i += length;
+    return true;
+}
+
+/**
+ * @brief  Determine whether a code point is a ucschar or an iprivate, as
+ *         defined in RFC 3987, which RFC 6570 allows in literals
+ */
+inline bool isUcsCharOrIPrivate(std::uint32_t c)
+{
+    // iprivate
+    if ((c >= 0xE000 && c <= 0xF8FF) || (c >= 0xF0000 && c <= 0xFFFFD) ||
+        (c >= 0x100000 && c <= 0x10FFFD)) {
+        return true;
+    }
+
+    // ucschar
+    if ((c >= 0xA0 && c <= 0xD7FF) || (c >= 0xF900 && c <= 0xFDCF) ||
+        (c >= 0xFDF0 && c <= 0xFFEF)) {
+        return true;
+    }
+
+    // ucschar in the supplementary planes, excluding the last two code
+    // points of each plane, from %x10000-1FFFD to %xE1000-EFFFD
+    if (c >= 0x10000 && c <= 0xEFFFD) {
+        const std::uint32_t plane = c >> 16;
+        const std::uint32_t offset = c & 0xFFFF;
+        return offset <= 0xFFFD && (plane != 0xE || offset >= 0x1000);
+    }
+
+    return false;
+}
+
+/**
+ * @brief  Determine whether an ASCII character may appear in a literal
+ *
+ * Includes the apostrophe, as corrected by RFC 6570 errata 6937.
+ */
+inline bool isLiteralAscii(char c)
+{
+    return c == 0x21 || c == 0x23 || c == 0x24 || c == 0x26 || c == 0x27 ||
+           (c >= 0x28 && c <= 0x3B) || c == 0x3D || (c >= 0x3F && c <= 0x5B) ||
+           c == 0x5D || c == 0x5F || (c >= 0x61 && c <= 0x7A) || c == 0x7E;
+}
+
+/**
+ * @brief  Parse a varchar: ALPHA / DIGIT / "_" / pct-encoded
+ *
+ * @return \c true if a varchar was parsed, advancing the index past it
+ */
+inline bool parseVarchar(const std::string &s, std::size_t &i)
+{
+    if (i >= s.size()) {
+        return false;
+    }
+
+    const char c = s[i];
+    if ((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') ||
+        (c >= '0' && c <= '9') || c == '_') {
+        i++;
+        return true;
+    }
+
+    if (isPctEncoded(s, i)) {
+        i += 3;
+        return true;
+    }
+
+    return false;
+}
+
+/**
+ * @brief  Parse a varspec: varname [ ":" max-length / "*" ]
+ *
+ * @return \c true if a varspec was parsed, advancing the index past it
+ */
+inline bool parseVarspec(const std::string &s, std::size_t &i)
+{
+    // varname = varchar *( ["."] varchar )
+    if (!parseVarchar(s, i)) {
+        return false;
+    }
+    for (;;) {
+        std::size_t next = i;
+        if (next < s.size() && s[next] == '.') {
+            next++;
+        }
+        if (!parseVarchar(s, next)) {
+            break;
+        }
+        i = next;
+    }
+
+    if (i < s.size() && s[i] == ':') {
+        // max-length = %x31-39 0*3DIGIT
+        i++;
+        if (i >= s.size() || s[i] < '1' || s[i] > '9') {
+            return false;
+        }
+        i++;
+        for (int digits = 0;
+             digits < 3 && i < s.size() && s[i] >= '0' && s[i] <= '9';
+             digits++) {
+            i++;
+        }
+    } else if (i < s.size() && s[i] == '*') {
+        i++;
+    }
+
+    return true;
+}
+
+/**
+ * @brief  Parse an expression: "{" [ operator ] variable-list "}"
+ *
+ * @param  i  index just past the opening brace, which is advanced past the
+ *            closing brace if an expression was parsed
+ */
+inline bool parseExpression(const std::string &s, std::size_t &i)
+{
+    static const std::string operators = "+#./;?&=,!@|";
+    if (i < s.size() && operators.find(s[i]) != std::string::npos) {
+        i++;
+    }
+
+    for (;;) {
+        if (!parseVarspec(s, i) || i >= s.size()) {
+            return false;
+        }
+        if (s[i] == '}') {
+            i++;
+            return true;
+        }
+        if (s[i] != ',') {
+            return false;
+        }
+        i++;
+    }
+}
+
+/**
+ * @brief  Determine whether a string is a URI Template, as defined in
+ *         RFC 6570
+ *
+ * @param  s  string to check, encoded as UTF-8
+ *
+ * @return \c true if the string is a URI Template
+ */
+inline bool isUriTemplate(const std::string &s)
+{
+    std::size_t i = 0;
+    while (i < s.size()) {
+        const char c = s[i];
+        if (c == '{') {
+            i++;
+            if (!parseExpression(s, i)) {
+                return false;
+            }
+        } else if (c == '%') {
+            if (!isPctEncoded(s, i)) {
+                return false;
+            }
+            i += 3;
+        } else if (static_cast<unsigned char>(c) >= 0x80) {
+            std::uint32_t codePoint = 0;
+            if (!decodeUtf8(s, i, codePoint) ||
+                !isUcsCharOrIPrivate(codePoint)) {
+                return false;
+            }
+        } else if (isLiteralAscii(c)) {
+            i++;
+        } else {
+            return false;
+        }
+    }
+
+    return true;
+}
+
+} // namespace uri_template
 } // namespace internal
 } // namespace valijson
 #pragma once
@@ -5228,12 +6043,32 @@ public:
 
     TypeConstraint()
       : m_namedTypes(std::less<JsonType>(), m_allocator),
-        m_schemaTypes(Allocator::rebind<const Subschema *>::other(m_allocator)) { }
+        m_schemaTypes(Allocator::rebind<const Subschema *>::other(m_allocator)),
+        m_integralNumbersAreIntegers(true) { }
 
     TypeConstraint(CustomAlloc allocFn, CustomFree freeFn)
       : BasicConstraint(allocFn, freeFn),
         m_namedTypes(std::less<JsonType>(), m_allocator),
-        m_schemaTypes(Allocator::rebind<const Subschema *>::other(m_allocator)) { }
+        m_schemaTypes(Allocator::rebind<const Subschema *>::other(m_allocator)),
+        m_integralNumbersAreIntegers(true) { }
+
+    /**
+     * @brief  Whether a number with a zero fractional part, such as 1.0,
+     *         satisfies the 'integer' type when strict types are used
+     *
+     * JSON Schema Draft 6 and later consider such a number to be an integer.
+     * Drafts 3 and 4 only consider a number written without a fraction or
+     * exponent part to be an integer.
+     */
+    bool getIntegralNumbersAreIntegers() const
+    {
+        return m_integralNumbersAreIntegers;
+    }
+
+    void setIntegralNumbersAreIntegers(bool integralNumbersAreIntegers)
+    {
+        m_integralNumbersAreIntegers = integralNumbersAreIntegers;
+    }
 
     void addNamedType(JsonType type)
     {
@@ -5306,6 +6141,9 @@ private:
 
     /// Set of sub-schemas that serve as valid types
     SchemaTypes m_schemaTypes;
+
+    /// Whether a number with a zero fractional part satisfies 'integer'
+    bool m_integralNumbersAreIntegers;
 };
 
 /**
@@ -5349,9 +6187,11 @@ public:
 }  // namespace valijson
 #pragma once
 
+#include <algorithm>
 #include <functional>
 #include <iostream>
 #include <optional>
+#include <utility>
 #include <vector>
 
 
@@ -5383,7 +6223,37 @@ public:
      * @param  version  Version of JSON Schema that will be expected
      */
     explicit SchemaParser(const Version version = kDraft7)
-      : m_version(version) { }
+      : m_version(version),
+        m_integralNumbersAreIntegers(version != kDraft3 && version != kDraft4) { }
+
+    /**
+     * @brief  Return whether a number with a zero fractional part, such as
+     *         1.0, satisfies the 'integer' type
+     */
+    bool getIntegralNumbersAreIntegers() const
+    {
+        return m_integralNumbersAreIntegers;
+    }
+
+    /**
+     * @brief  Set whether a number with a zero fractional part, such as 1.0,
+     *         satisfies the 'integer' type in schemas parsed after this call
+     *
+     * JSON Schema Draft 6 and later consider such a number to be an integer,
+     * while drafts 3 and 4 only consider a number written without a fraction
+     * or exponent part to be an integer. The default follows the version of
+     * JSON Schema that the parser was constructed with. Setting this to true
+     * for drafts 3 and 4 accepts 1.0 as an integer, as in v1.1.1.
+     *
+     * With weak types, 1.0 satisfies the 'integer' type regardless of this
+     * setting.
+     *
+     * @param  integralNumbersAreIntegers  whether 1.0 is an integer
+     */
+    void setIntegralNumbersAreIntegers(bool integralNumbersAreIntegers)
+    {
+        m_integralNumbersAreIntegers = integralNumbersAreIntegers;
+    }
 
     /**
      * @brief  Release memory associated with custom ConstraintBuilders
@@ -5458,11 +6328,12 @@ public:
 
         typename DocumentCache<AdapterType>::Type docCache;
         SchemaRegistry schemaRegistry;
+        FollowedReferences followedReferences;
 #if VALIJSON_USE_EXCEPTIONS
         try {
 #endif
             resolveThenPopulateSchema(schema, node, node, schema, std::optional<std::string>(), "", fetchDoc, nullptr,
-                    nullptr, docCache, schemaRegistry);
+                    nullptr, docCache, schemaRegistry, followedReferences);
 #if VALIJSON_USE_EXCEPTIONS
         } catch (...) {
             freeDocumentCache<AdapterType>(docCache, freeDoc);
@@ -5488,6 +6359,11 @@ private:
         typedef std::map<std::string, const DocumentType*> Type;
     };
 
+    /// JSON References that have been followed while resolving a chain of
+    /// JSON References, each with the resolution scope it was found in
+    typedef std::vector<std::pair<std::optional<std::string>, std::string>>
+        FollowedReferences;
+
     /**
      * @brief  Free memory used by fetched documents
      *
@@ -5506,6 +6382,50 @@ private:
         for (const typename DocCacheType::value_type &v : docCache) {
             freeDoc(v.second);
         }
+    }
+
+    /**
+     * @brief  Return a remote document, fetching it if it is not cached yet
+     *
+     * Each document is fetched at most once, so that every fetched document
+     * is in the cache, and is freed by freeDocumentCache().
+     *
+     * @param  uri       URI of the document
+     * @param  fetchDoc  function to fetch the document
+     * @param  docCache  cache of fetched documents
+     *
+     * @return pointer to the document, owned by the cache
+     */
+    template<typename AdapterType>
+    const typename DocumentCache<AdapterType>::DocumentType * fetchDocument(
+        const std::string &uri,
+        const typename FunctionPtrs<AdapterType>::FetchDoc fetchDoc,
+        typename DocumentCache<AdapterType>::Type &docCache)
+    {
+        // Have we seen this document before?
+        const typename DocumentCache<AdapterType>::Type::const_iterator
+                docCacheItr = docCache.find(uri);
+        if (docCacheItr != docCache.end()) {
+            return docCacheItr->second;
+        }
+
+        if (!fetchDoc) {
+            throwRuntimeError("Fetching of remote JSON References not enabled.");
+        }
+
+        // Returns a pointer to the remote document that was retrieved, or
+        // null if retrieval failed. This class will take ownership of the
+        // pointer, and call freeDoc when it is no longer needed.
+        const typename DocumentCache<AdapterType>::DocumentType *newDoc = fetchDoc(uri);
+
+        // Can't proceed without the remote document
+        if (!newDoc) {
+            throwRuntimeError("Failed to fetch referenced schema document: " + uri);
+        }
+
+        docCache.emplace(uri, newDoc);
+
+        return newDoc;
     }
 
     /**
@@ -5949,6 +6869,14 @@ private:
             return registeredPtr;
         }
 
+        // A chain of JSON References, whether within the current document or
+        // across remote documents, that leads back to a reference that has
+        // already been followed would never reach a concrete schema
+        if (std::find(newRegistryKeys.begin(), newRegistryKeys.end(),
+                      queryKey) != newRegistryKeys.end()) {
+            throwRuntimeError("found cycle while resolving JSON reference");
+        }
+
         if (actualDocumentUri && (!currentScope || *actualDocumentUri != *currentScope)) {
             std::string registeredPath;
             std::optional<std::string> registeredScope;
@@ -5980,36 +6908,8 @@ private:
                 return subschema;
             }
 
-            const typename FunctionPtrs<AdapterType>::DocumentType *newDoc = nullptr;
-
-            // Have we seen this document before?
-            typename DocumentCache<AdapterType>::Type::iterator docCacheItr =
-                    docCache.find(*actualDocumentUri);
-            if (docCacheItr == docCache.end()) {
-                // Resolve reference against remote document
-                if (!fetchDoc) {
-                    throwRuntimeError("Fetching of remote JSON References not enabled.");
-                }
-
-                // Returns a pointer to the remote document that was
-                // retrieved, or null if retrieval failed. This class
-                // will take ownership of the pointer, and call freeDoc
-                // when it is no longer needed.
-                newDoc = fetchDoc(*actualDocumentUri);
-
-                // Can't proceed without the remote document
-                if (!newDoc) {
-                    throwRuntimeError("Failed to fetch referenced schema document: " + *actualDocumentUri);
-                }
-
-                typedef typename DocumentCache<AdapterType>::Type::value_type
-                        DocCacheValueType;
-
-                docCache.insert(DocCacheValueType(*actualDocumentUri, newDoc));
-
-            } else {
-                newDoc = docCacheItr->second;
-            }
+            const typename FunctionPtrs<AdapterType>::DocumentType *newDoc =
+                    fetchDocument<AdapterType>(*actualDocumentUri, fetchDoc, docCache);
 
             const AdapterType newRootNode(*newDoc);
 
@@ -6026,10 +6926,6 @@ private:
                     actualDocumentUri, actualJsonPointer, fetchDoc, parentSubschema,
                     ownName, docCache, schemaRegistry, newRegistryKeys);
 
-        }
-
-        if (std::find(newRegistryKeys.begin(), newRegistryKeys.end(), queryKey) != newRegistryKeys.end()) {
-            throwRuntimeError("found cycle while resolving JSON reference");
         }
 
         // JSON References in nested schema will be resolved relative to the
@@ -6563,6 +7459,8 @@ private:
      *                        the 'required' keyword in Draft 3
      * @param  docCache       Cache of resolved and fetched remote documents
      * @param  schemaRegistry Registry of populated schemas
+     * @param  followedReferences  JSON References followed so far in the
+     *                        current chain, used to detect cycles
      */
     template<typename AdapterType>
     void resolveThenPopulateSchema(
@@ -6576,7 +7474,8 @@ private:
         const Subschema *parentSchema,
         const std::string *ownName,
         typename DocumentCache<AdapterType>::Type &docCache,
-        SchemaRegistry &schemaRegistry)
+        SchemaRegistry &schemaRegistry,
+        FollowedReferences &followedReferences)
     {
         std::string jsonRef;
         if (!extractJsonReference(node, jsonRef)) {
@@ -6584,6 +7483,16 @@ private:
                     ownName, docCache, schemaRegistry);
             return;
         }
+
+        // A chain of JSON References that leads back to a reference that has
+        // already been followed would never reach a concrete schema
+        auto followedReference = std::make_pair(currentScope, jsonRef);
+        if (std::find(followedReferences.begin(), followedReferences.end(),
+                      followedReference) != followedReferences.end()) {
+            throwRuntimeError("found cycle while resolving JSON reference \"" +
+                              jsonRef + "\"");
+        }
+        followedReferences.push_back(std::move(followedReference));
 
         // Returns a document URI if the reference points somewhere
         // other than the current document
@@ -6611,7 +7520,7 @@ private:
                 resolveThenPopulateSchema(rootSchema, registeredRoot,
                         registeredRoot, subschema, registeredScope,
                         "", fetchDoc, parentSchema, ownName,
-                        docCache, schemaRegistry);
+                        docCache, schemaRegistry, followedReferences);
                 return;
             }
         }
@@ -6632,36 +7541,24 @@ private:
                 resolveThenPopulateSchema(rootSchema, registeredRoot,
                         referencedAdapter, subschema, registeredScope,
                         actualJsonPointer, fetchDoc,
-                        parentSchema, ownName, docCache, schemaRegistry);
+                        parentSchema, ownName, docCache, schemaRegistry,
+                        followedReferences);
                 return;
             }
 
             // Resolve reference against remote document
-            if (!fetchDoc) {
-                throwRuntimeError("Fetching of remote JSON References not enabled.");
-            }
-
-            const typename DocumentCache<AdapterType>::DocumentType *newDoc = fetchDoc(*actualDocumentUri);
-
-            // Can't proceed without the remote document
-            if (!newDoc) {
-                throwRuntimeError("Failed to fetch referenced schema document: " + *actualDocumentUri);
-            }
-
-            // Add to document cache
-            typedef typename DocumentCache<AdapterType>::Type::value_type DocCacheValueType;
-
-            docCache.insert(DocCacheValueType(*actualDocumentUri, newDoc));
+            const typename DocumentCache<AdapterType>::DocumentType *newDoc =
+                    fetchDocument<AdapterType>(*actualDocumentUri, fetchDoc, docCache);
 
             const AdapterType newRootNode(*newDoc);
 
             const AdapterType &referencedAdapter =
                 internal::json_pointer::resolveJsonPointerStrict(newRootNode, actualJsonPointer);
 
-            // TODO: Need to detect degenerate circular references
             resolveThenPopulateSchema(rootSchema, newRootNode, referencedAdapter,
                     subschema, actualDocumentUri, actualJsonPointer, fetchDoc,
-                    parentSchema, ownName, docCache, schemaRegistry);
+                    parentSchema, ownName, docCache, schemaRegistry,
+                    followedReferences);
 
         } else if (!actualJsonPointer.empty()) {
             const AdapterType &referencedAdapter =
@@ -6673,7 +7570,8 @@ private:
 
             resolveThenPopulateSchema(rootSchema, rootNode, referencedAdapter,
                     subschema, referencedScope, actualJsonPointer, fetchDoc,
-                    parentSchema, ownName, docCache, schemaRegistry);
+                    parentSchema, ownName, docCache, schemaRegistry,
+                    followedReferences);
         } else {
             throwRuntimeError("Cannot resolve reference \"" + jsonRef + "\".");
         }
@@ -7922,6 +8820,8 @@ private:
 
         TypeConstraint constraint;
 
+        constraint.setIntegralNumbersAreIntegers(m_integralNumbersAreIntegers);
+
         if (node.maybeString()) {
             const TypeConstraint::JsonType type = TypeConstraint::jsonTypeFromString(node.getString());
             if (type == TypeConstraint::kAny && m_version == kDraft4) {
@@ -7995,6 +8895,9 @@ private:
 
     /// Version of JSON Schema that should be expected when parsing
     Version m_version;
+
+    /// Whether a number with a zero fractional part satisfies 'integer'
+    bool m_integralNumbersAreIntegers;
 };
 
 }  // namespace valijson
@@ -8526,6 +9429,32 @@ inline bool isDoubleAnInteger(const AdapterType &target)
     return std::modf(value, &intPart) == 0.0;
 }
 
+inline bool isMultipleOfInteger(double value, int64_t divisor)
+{
+    if (divisor <= 0 || !std::isfinite(value) || std::trunc(value) != value) {
+        return false;
+    }
+
+    // INT64_MAX rounds up to 2^63 as a double.
+    const double int64LowerBound = static_cast<double>(std::numeric_limits<int64_t>::min());
+    if (value >= int64LowerBound && value < -int64LowerBound) {
+        return static_cast<int64_t>(value) % divisor == 0;
+    }
+
+    // Express the magnitude as an integer significand times a power of two.
+    int exponent = 0;
+    const double fraction = std::frexp(std::fabs(value), &exponent);
+    constexpr int significandBits = std::numeric_limits<double>::digits;
+    const auto significand = static_cast<uint64_t>(std::ldexp(fraction, significandBits));
+
+    // Cancel shared factors of two. Any powers of two left in the value
+    // are coprime to the remaining divisor.
+    for (int shift = exponent - significandBits; shift > 0 && divisor % 2 == 0; --shift) {
+        divisor /= 2;
+    }
+    return significand % static_cast<uint64_t>(divisor) == 0;
+}
+
 }  // namespace detail
 
 /**
@@ -8552,18 +9481,21 @@ public:
      *                      stop immediately.
      * @param  regexesCache Cache of already created RegexEngine objects for pattern
      *                      constraints.
+     * @param  strictNumbers Require values matching the number type to be finite.
      */
     ValidationVisitor(const AdapterType &target,
                       ValidationResults::Path path,
                       const bool strictTypes,
                       const bool strictDateTime,
                       ValidationResults *results,
-                      std::unordered_map<std::string, RegexEngine>& regexesCache)
+                      std::unordered_map<std::string, RegexEngine>& regexesCache,
+                      const bool strictNumbers = false)
       : m_target(target),
         m_path(std::move(path)),
         m_results(results),
         m_strictTypes(strictTypes),
         m_strictDateTime(strictDateTime),
+        m_strictNumbers(strictNumbers),
         m_regexesCache(regexesCache) { }
 
     /**
@@ -8664,7 +9596,7 @@ public:
         ValidationResults *childResults = (m_results) ? &newResults : nullptr;
 
         ValidationVisitor<AdapterType, RegexEngine> v(
-            m_target, m_path, m_strictTypes, m_strictDateTime, childResults, m_regexesCache);
+            m_target, m_path, m_strictTypes, m_strictDateTime, childResults, m_regexesCache, m_strictNumbers);
 
         constraint.applyToSubschemas(
                 ValidateSubschemas(m_target, m_path, false, true, v, childResults, &numValidated, nullptr));
@@ -8697,8 +9629,8 @@ public:
         ValidationResults* conditionalResults = (m_results) ? &newResults : nullptr;
 
         // Create a validator to evaluate the conditional
-        ValidationVisitor ifValidator(m_target, m_path, m_strictTypes, m_strictDateTime, nullptr, m_regexesCache);
-        ValidationVisitor thenElseValidator(m_target, m_path, m_strictTypes, m_strictDateTime, conditionalResults, m_regexesCache);
+        ValidationVisitor ifValidator(m_target, m_path, m_strictTypes, m_strictDateTime, nullptr, m_regexesCache, m_strictNumbers);
+        ValidationVisitor thenElseValidator(m_target, m_path, m_strictTypes, m_strictDateTime, conditionalResults, m_regexesCache, m_strictNumbers);
 
         bool validated = false;
         if (ifValidator.validateSchema(*constraint.getIfSubschema())) {
@@ -8762,7 +9694,7 @@ public:
 
         bool validated = false;
         for (const auto &el : arr) {
-            ValidationVisitor containsValidator(el, m_path, m_strictTypes, m_strictDateTime, nullptr, m_regexesCache);
+            ValidationVisitor containsValidator(el, m_path, m_strictTypes, m_strictDateTime, nullptr, m_regexesCache, m_strictNumbers);
             if (containsValidator.validateSchema(*subschema)) {
                 validated = true;
                 break;
@@ -8978,6 +9910,17 @@ public:
                     m_path, "String should be a valid Relative JSON Pointer");
             }
             return false;
+        } else if (format == "uri-template") {
+            // Matches URI Templates like: http://example.com/{term:1}/{term}
+            if (internal::uri_template::isUriTemplate(s)) {
+                return true;
+            }
+
+            if (m_results) {
+                m_results->pushError(m_path,
+                                     "String should be a valid URI Template");
+            }
+            return false;
         } else if (format == "regex") {
             // Matches regular expressions that the regular expression engine
             // can compile. Compilation errors can only be detected when
@@ -8995,6 +9938,38 @@ public:
             }
 #endif
             return true;
+        } else if (format == "uri") {
+            // Matches URIs like: http://example.com/path?query#fragment
+            if (internal::uri::isUri(s)) {
+                return true;
+            }
+
+            if (m_results) {
+                m_results->pushError(m_path, "String should be a valid URI");
+            }
+            return false;
+        } else if (format == "uri-reference") {
+            // Matches URIs and relative references like: ../path?query#fragment
+            if (internal::uri::isUriReference(s)) {
+                return true;
+            }
+
+            if (m_results) {
+                m_results->pushError(m_path,
+                                     "String should be a valid URI reference");
+            }
+            return false;
+        } else if (format == "email") {
+            // Matches e-mail addresses like: joe.bloggs@example.com
+            if (internal::isEmail(s)) {
+                return true;
+            }
+
+            if (m_results) {
+                m_results->pushError(m_path,
+                                     "String should be a valid e-mail address");
+            }
+            return false;
         }
 
         return true;
@@ -9053,7 +10028,7 @@ public:
             constraint.applyToItemSubschemas(
                     ValidateItems(arr, m_path, true, m_results != nullptr,
                             m_strictTypes, m_strictDateTime, m_results, &numValidated,
-                            &validated, m_regexesCache));
+                            &validated, m_regexesCache, m_strictNumbers));
 
             if (!m_results && !validated) {
                 return false;
@@ -9080,7 +10055,7 @@ public:
                     });
 
                     ValidationVisitor<AdapterType, RegexEngine> validator(
-                        *itr, newPath, m_strictTypes, m_strictDateTime, m_results, m_regexesCache);
+                        *itr, newPath, m_strictTypes, m_strictDateTime, m_results, m_regexesCache, m_strictNumbers);
 
                     if (!validator.validateSchema(*additionalItemsSubschema)) {
                         if (m_results) {
@@ -9130,26 +10105,24 @@ public:
             return false;
         }
 
-        const double maximum = constraint.getMaximum();
-
-        if (constraint.getExclusiveMaximum()) {
-            if (value >= maximum) {
-                if (m_results) {
-                    m_results->pushError(m_path, "Expected number less than " + std::to_string(maximum));
-                }
-
-                return false;
-            }
-
-        } else if (value > maximum) {
-            if (m_results) {
-                m_results->pushError(m_path, "Expected number less than or equal to " + std::to_string(maximum));
-            }
-
-            return false;
+        if (m_strictNumbers && !std::isfinite(value)) {
+            return true;
         }
 
-        return true;
+        const double maximum = constraint.getMaximum();
+        const bool exclusive = constraint.getExclusiveMaximum();
+        const bool violatesBound = std::isnan(value) ||
+                (exclusive ? value >= maximum : value > maximum);
+        if (!violatesBound) {
+            return true;
+        }
+
+        if (m_results) {
+            const char *message = exclusive ? "Expected number less than "
+                                            : "Expected number less than or equal to ";
+            m_results->pushError(m_path, message + std::to_string(maximum));
+        }
+        return false;
     }
 
     /**
@@ -9255,25 +10228,24 @@ public:
             return false;
         }
 
-        const double minimum = constraint.getMinimum();
-
-        if (constraint.getExclusiveMinimum()) {
-            if (value <= minimum) {
-                if (m_results) {
-                    m_results->pushError(m_path, "Expected number greater than " + std::to_string(minimum));
-                }
-
-                return false;
-            }
-        } else if (value < minimum) {
-            if (m_results) {
-                m_results->pushError(m_path, "Expected number greater than or equal to " + std::to_string(minimum));
-            }
-
-            return false;
+        if (m_strictNumbers && !std::isfinite(value)) {
+            return true;
         }
 
-        return true;
+        const double minimum = constraint.getMinimum();
+        const bool exclusive = constraint.getExclusiveMinimum();
+        const bool violatesBound = std::isnan(value) ||
+                (exclusive ? value <= minimum : value < minimum);
+        if (!violatesBound) {
+            return true;
+        }
+
+        if (m_results) {
+            const char *message = exclusive ? "Expected number greater than "
+                                            : "Expected number greater than or equal to ";
+            m_results->pushError(m_path, message + std::to_string(minimum));
+        }
+        return false;
     }
 
     /**
@@ -9444,14 +10416,16 @@ public:
     {
         const int64_t divisor = constraint.getDivisor();
 
-        int64_t i = 0;
+        bool isMultiple;
         if (m_target.maybeInteger()) {
+            int64_t i = 0;
             if (!m_target.asInteger(i)) {
                 if (m_results) {
                     m_results->pushError(m_path, "Value could not be converted to an integer for multipleOf check");
                 }
                 return false;
             }
+            isMultiple = divisor > 0 && i % divisor == 0;
         } else if (m_target.maybeDouble()) {
             double d;
             if (!m_target.asDouble(d)) {
@@ -9460,36 +10434,16 @@ public:
                 }
                 return false;
             }
-            // Casting a double outside the range of int64_t is undefined
-            // behaviour, so check those values in floating point instead.
-            if (d < static_cast<double>(std::numeric_limits<int64_t>::min()) ||
-                    d > static_cast<double>(std::numeric_limits<int64_t>::max())) {
-                if (fabs(remainder(d, static_cast<double>(divisor))) >
-                        std::numeric_limits<double>::epsilon()) {
-                    if (m_results) {
-                        m_results->pushError(m_path, "Value should be a multiple of " + std::to_string(divisor));
-                    }
-                    return false;
-                }
-                return true;
-            }
-            i = static_cast<int64_t>(d);
+            isMultiple = detail::isMultipleOfInteger(d, divisor);
         } else {
             return true;
         }
 
-        if (i == 0) {
-            return true;
+        if (!isMultiple && m_results) {
+            m_results->pushError(m_path, "Value should be a multiple of " + std::to_string(divisor));
         }
 
-        if (i % divisor != 0) {
-            if (m_results) {
-                m_results->pushError(m_path, "Value should be a multiple of " + std::to_string(divisor));
-            }
-            return false;
-        }
-
-        return true;
+        return isMultiple;
     }
 
     /**
@@ -9511,7 +10465,7 @@ public:
             return false;
         }
 
-        ValidationVisitor<AdapterType, RegexEngine> v(m_target, m_path, m_strictTypes, m_strictDateTime, nullptr, m_regexesCache);
+        ValidationVisitor<AdapterType, RegexEngine> v(m_target, m_path, m_strictTypes, m_strictDateTime, nullptr, m_regexesCache, m_strictNumbers);
         if (v.validateSchema(*subschema)) {
             if (m_results) {
                 m_results->pushError(m_path,
@@ -9538,7 +10492,7 @@ public:
         ValidationResults newResults;
         ValidationResults *childResults = (m_results) ? &newResults : nullptr;
         ValidationVisitor<AdapterType, RegexEngine> v(
-            m_target, m_path, m_strictTypes, m_strictDateTime, childResults, m_regexesCache);
+            m_target, m_path, m_strictTypes, m_strictDateTime, childResults, m_regexesCache, m_strictNumbers);
 
         constraint.applyToSubschemas(
                 ValidateSubschemas(m_target, m_path, true, true, v, childResults, &numValidated, nullptr));
@@ -9647,7 +10601,7 @@ public:
                 ValidatePropertySubschemas(
                         object, m_path, true, m_results != nullptr, true, m_strictTypes,
                         m_strictDateTime, m_results,
-                        &propertiesMatched, &validated, m_regexesCache));
+                        &propertiesMatched, &validated, m_regexesCache, m_strictNumbers));
 
         // Exit early if validation failed, and we're not collecting exhaustive
         // validation results
@@ -9661,7 +10615,7 @@ public:
                 ValidatePatternPropertySubschemas(
                         object, m_path, true, false, true, m_strictTypes, m_strictDateTime,
                         m_results, &propertiesMatched,
-                        &validated, m_regexesCache));
+                        &validated, m_regexesCache, m_strictNumbers));
 
         // Validate against additionalProperties subschema for any properties
         // that have not yet been matched
@@ -9698,7 +10652,7 @@ public:
                 });
 
                 // Create a validator to validate the property's value
-                ValidationVisitor validator(m.second, newPath, m_strictTypes, m_strictDateTime, m_results, m_regexesCache);
+                ValidationVisitor validator(m.second, newPath, m_strictTypes, m_strictDateTime, m_results, m_regexesCache, m_strictNumbers);
                 if (!validator.validateSchema(*additionalPropertiesSubschema)) {
                     if (m_results) {
                         m_results->pushError(m_path, "Failed to validate against additional properties schema.");
@@ -9725,17 +10679,23 @@ public:
             return true;
         }
 
+        bool validated = true;
         for (const typename AdapterType::ObjectMember m : m_target.asObject()) {
             adapters::StdStringAdapter stringAdapter(m.first);
             ValidationVisitor<adapters::StdStringAdapter, RegexEngine> validator(
-                stringAdapter, m_path, m_strictTypes, m_strictDateTime, nullptr, m_regexesCache);
+                stringAdapter, m_path, m_strictTypes, m_strictDateTime, nullptr, m_regexesCache, m_strictNumbers);
 
             if (!validator.validateSchema(*constraint.getSubschema())) {
-                return false;
+                if (!m_results) {
+                    return false;
+                }
+                m_results->pushError(m_path, "Failed to validate property name '" + m.first +
+                        "' against 'propertyNames' subschema.");
+                validated = false;
             }
         }
 
-        return true;
+        return validated;
     }
 
     /**
@@ -9802,7 +10762,7 @@ public:
 
             // Create a validator for the current array item
             ValidationVisitor<AdapterType, RegexEngine> validationVisitor(
-                item, newPath, m_strictTypes, m_strictDateTime, m_results, m_regexesCache);
+                item, newPath, m_strictTypes, m_strictDateTime, m_results, m_regexesCache, m_strictNumbers);
 
             // Perform validation
             if (!validationVisitor.validateSchema(*itemsSubschema)) {
@@ -9836,7 +10796,8 @@ public:
         {
             // ValidateNamedTypes functor assumes target is invalid
             bool validated = false;
-            constraint.applyToNamedTypes(ValidateNamedTypes(m_target, false, true, m_strictTypes, &validated));
+            constraint.applyToNamedTypes(ValidateNamedTypes(m_target, false, true, m_strictTypes, m_strictNumbers,
+                    constraint.getIntegralNumbersAreIntegers(), &validated));
             if (validated) {
                 return true;
             }
@@ -10068,13 +11029,15 @@ private:
                 ValidationResults *results,
                 unsigned int *numValidated,
                 bool *validated,
-                std::unordered_map<std::string, RegexEngine>& regexesCache)
+                std::unordered_map<std::string, RegexEngine>& regexesCache,
+                bool strictNumbers)
           : m_arr(arr),
             m_path(path),
             m_continueOnSuccess(continueOnSuccess),
             m_continueOnFailure(continueOnFailure),
             m_strictTypes(strictTypes),
             m_strictDateTime(strictDateTime),
+            m_strictNumbers(strictNumbers),
             m_results(results),
             m_numValidated(numValidated),
             m_validated(validated),
@@ -10099,7 +11062,7 @@ private:
             itr.advance(index);
 
             // Validate current array item
-            ValidationVisitor validator(*itr, newPath, m_strictTypes, m_strictDateTime, m_results, m_regexesCache);
+            ValidationVisitor validator(*itr, newPath, m_strictTypes, m_strictDateTime, m_results, m_regexesCache, m_strictNumbers);
             if (validator.validateSchema(*subschema)) {
                 if (m_numValidated) {
                     (*m_numValidated)++;
@@ -10127,6 +11090,7 @@ private:
         bool m_continueOnFailure;
         bool m_strictTypes;
         bool m_strictDateTime;
+        bool m_strictNumbers;
         ValidationResults * const m_results;
         unsigned int * const m_numValidated;
         bool * const m_validated;
@@ -10143,11 +11107,15 @@ private:
                 bool continueOnSuccess,
                 bool continueOnFailure,
                 bool strictTypes,
+                bool strictNumbers,
+                bool integralNumbersAreIntegers,
                 bool *validated)
           : m_target(target),
             m_continueOnSuccess(continueOnSuccess),
             m_continueOnFailure(continueOnFailure),
             m_strictTypes(strictTypes),
+            m_strictNumbers(strictNumbers),
+            m_integralNumbersAreIntegers(integralNumbersAreIntegers),
             m_validated(validated) { }
 
         bool operator()(constraints::TypeConstraint::JsonType jsonType) const
@@ -10167,18 +11135,23 @@ private:
                 valid = m_target.isBool() || (!m_strictTypes && m_target.maybeBool());
                 break;
             case TypeConstraint::kInteger:
-                // JSON Schema considers a JSON number with a zero fractional
-                // part to be an integer regardless of representation, so an
-                // exact-integer double satisfies the integer type even in
-                // strict mode.
-                valid = m_target.isInteger() || detail::isDoubleAnInteger(m_target)
-                        || (!m_strictTypes && m_target.maybeInteger());
+                // JSON Schema Draft 6 and later consider a JSON number with
+                // a zero fractional part to be an integer regardless of
+                // representation, so an exact-integer double satisfies the
+                // integer type even in strict mode. Drafts 3 and 4 do not.
+                valid = m_target.isInteger() ||
+                        (m_integralNumbersAreIntegers && detail::isDoubleAnInteger(m_target)) ||
+                        (!m_strictTypes && m_target.maybeInteger());
                 break;
             case TypeConstraint::kNull:
                 valid = m_target.isNull() || (!m_strictTypes && m_target.maybeNull());
                 break;
             case TypeConstraint::kNumber:
                 valid = m_target.isNumber() || (!m_strictTypes && m_target.maybeDouble());
+                if (valid && m_strictNumbers && !m_target.isInteger()) {
+                    double number = 0.0;
+                    valid = m_target.asDouble(number) && std::isfinite(number);
+                }
                 break;
             case TypeConstraint::kObject:
                 valid = m_target.isObject();
@@ -10202,6 +11175,8 @@ private:
         const bool m_continueOnSuccess;
         const bool m_continueOnFailure;
         const bool m_strictTypes;
+        const bool m_strictNumbers;
+        const bool m_integralNumbersAreIntegers;
         bool * const m_validated;
     };
 
@@ -10222,7 +11197,8 @@ private:
                 ValidationResults *results,
                 std::set<std::string> *propertiesMatched,
                 bool *validated,
-                std::unordered_map<std::string, RegexEngine>& regexesCache)
+                std::unordered_map<std::string, RegexEngine>& regexesCache,
+                bool strictNumbers)
           : m_object(object),
             m_path(path),
             m_continueOnSuccess(continueOnSuccess),
@@ -10230,6 +11206,7 @@ private:
             m_continueIfUnmatched(continueIfUnmatched),
             m_strictTypes(strictTypes),
             m_strictDateTime(strictDateTime),
+            m_strictNumbers(strictNumbers),
             m_results(results),
             m_propertiesMatched(propertiesMatched),
             m_validated(validated),
@@ -10268,7 +11245,7 @@ private:
                     });
 
                     // Recursively validate property's value
-                    ValidationVisitor validator(m.second, newPath, m_strictTypes, m_strictDateTime, m_results, m_regexesCache);
+                    ValidationVisitor validator(m.second, newPath, m_strictTypes, m_strictDateTime, m_results, m_regexesCache, m_strictNumbers);
                     if (validator.validateSchema(*subschema)) {
                         continue;
                     }
@@ -10304,6 +11281,7 @@ private:
         const bool m_continueIfUnmatched;
         const bool m_strictTypes;
         const bool m_strictDateTime;
+        const bool m_strictNumbers;
         ValidationResults * const m_results;
         std::set<std::string> * const m_propertiesMatched;
         bool * const m_validated;
@@ -10327,7 +11305,8 @@ private:
                 ValidationResults *results,
                 std::set<std::string> *propertiesMatched,
                 bool *validated,
-                std::unordered_map<std::string, RegexEngine>& regexesCache)
+                std::unordered_map<std::string, RegexEngine>& regexesCache,
+                bool strictNumbers)
           : m_object(object),
             m_path(path),
             m_continueOnSuccess(continueOnSuccess),
@@ -10335,6 +11314,7 @@ private:
             m_continueIfUnmatched(continueIfUnmatched),
             m_strictTypes(strictTypes),
             m_strictDateTime(strictDateTime),
+            m_strictNumbers(strictNumbers),
             m_results(results),
             m_propertiesMatched(propertiesMatched),
             m_validated(validated),
@@ -10361,7 +11341,7 @@ private:
             });
 
             // Recursively validate property's value
-            ValidationVisitor validator(itr->second, newPath, m_strictTypes, m_strictDateTime, m_results, m_regexesCache);
+            ValidationVisitor validator(itr->second, newPath, m_strictTypes, m_strictDateTime, m_results, m_regexesCache, m_strictNumbers);
             if (validator.validateSchema(*subschema)) {
                 return m_continueOnSuccess;
             }
@@ -10386,6 +11366,7 @@ private:
         const bool m_continueIfUnmatched;
         const bool m_strictTypes;
         const bool m_strictDateTime;
+        const bool m_strictNumbers;
         ValidationResults * const m_results;
         std::set<std::string> * const m_propertiesMatched;
         bool * const m_validated;
@@ -10535,6 +11516,9 @@ private:
     /// Option to parse date/time values strictly, according to RFC-3999
     bool m_strictDateTime;
 
+    /// Option to require finite values for the number type
+    bool m_strictNumbers;
+
     /// Cached regex objects for pattern constraint
     std::unordered_map<std::string, RegexEngine>& m_regexesCache;
 };
@@ -10575,22 +11559,33 @@ public:
         kPermissiveDateTime
     };
 
+    enum NumberMode
+    {
+        kStrictNumbers,
+        kPermissiveNumbers
+    };
+
     /**
      * @brief  Construct a Validator that uses strong type checking by default
      */
     ValidatorT()
       : strictTypes(true)
       , strictDateTime(true)
+      , strictNumbers(false)
     { }
 
     /**
-     * @brief  Construct a Validator using a specific type checking mode
+     * @brief  Construct a Validator with the specified validation modes
      *
      * @param  typeCheckingMode  choice of strong or weak type checking
+     * @param  dateTimeMode      choice of strict or permissive date/time formats
+     * @param  numberMode        whether non-finite values satisfy the number type
      */
-    ValidatorT(TypeCheckingMode typeCheckingMode, DateTimeMode dateTimeMode = kStrictDateTime)
+    ValidatorT(TypeCheckingMode typeCheckingMode, DateTimeMode dateTimeMode = kStrictDateTime,
+               NumberMode numberMode = kPermissiveNumbers)
       : strictTypes(typeCheckingMode == kStrongTypes)
       , strictDateTime(dateTimeMode == kStrictDateTime)
+      , strictNumbers(numberMode == kStrictNumbers)
     { }
 
     /**
@@ -10623,7 +11618,8 @@ public:
                 strictTypes,
                 strictDateTime,
                 results,
-                regexesCache);
+                regexesCache,
+                strictNumbers);
 
         return v.validateSchema(schema);
     }
@@ -10635,6 +11631,9 @@ private:
 
     /// Parse date/time values strictly, according to RFC-3999
     bool strictDateTime;
+
+    /// Require values that satisfy the number type to be finite
+    bool strictNumbers;
 
     /// Cached regex objects for pattern constraint. Key - pattern.
     std::unordered_map<std::string, RegexEngine> regexesCache;
@@ -10716,7 +11715,6 @@ using Validator = ValidatorT<DefaultRegexEngine>;
 
 #pragma once
 
-#include <cmath>
 #include <optional>
 #include <string>
 #include <nlohmann/json.hpp>
@@ -11202,8 +12200,7 @@ public:
     {
         if (m_value.is_number_float()) {
             result = m_value.get<double>();
-            // NaN and Infinity are always serialized as null
-            return std::isfinite(result);
+            return true;
         }
 
         return false;
@@ -11277,11 +12274,7 @@ public:
 
     bool isDouble() const
     {
-        if (!m_value.is_number_float()) {
-            return false;
-        }
-        // NaN and Infinity are always serialized as null
-        return std::isfinite(m_value.get<double>());
+        return m_value.is_number_float();
     }
 
     bool isInteger() const
@@ -11291,26 +12284,12 @@ public:
 
     bool isNull() const
     {
-        if (m_value.is_null()) {
-            return true;
-        }
-        // NaN and Infinity are always serialized as null
-        if (m_value.is_number_float()) {
-            return !std::isfinite(m_value.get<double>());
-        }
-        return false;
+        return m_value.is_null();
     }
 
     bool isNumber() const
     {
-        if (!m_value.is_number()) {
-            return false;
-        }
-        // NaN and Infinity are always serialized as null
-        if (m_value.is_number_float()) {
-            return std::isfinite(m_value.get<double>());
-        }
-        return true;  // integers are always finite
+        return m_value.is_number();
     }
 
     bool isObject() const

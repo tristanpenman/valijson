@@ -33,3 +33,7 @@
 [submodule "thirdparty/fast_float"]
 	path = thirdparty/fast_float
 	url = https://github.com/fastfloat/fast_float.git
+[submodule "thirdparty/simdjson"]
+	path = thirdparty/simdjson
+	url = https://github.com/simdjson/simdjson.git
+	shallow = true

@@ -36,10 +36,20 @@
 #include <valijson/utils/rapidjson_utils.hpp>
 #include <valijson/validation_results.hpp>
 #include <valijson/validator.hpp>
+#if VALIJSON_USE_EXCEPTIONS
+// yaml-cpp reports errors with exceptions
+#include <valijson/adapters/yaml_cpp_adapter.hpp>
+#include <valijson/utils/yaml_cpp_utils.hpp>
+#endif
 
 #ifdef VALIJSON_BUILD_POCO_ADAPTER
 #include <valijson/adapters/poco_json_adapter.hpp>
 #include <valijson/utils/poco_json_utils.hpp>
+#endif
+
+#ifdef VALIJSON_BUILD_SIMDJSON_ADAPTER
+#include <valijson/adapters/simdjson_adapter.hpp>
+#include <valijson/utils/simdjson_utils.hpp>
 #endif
 
 #define TEST_SUITE_DIR "../thirdparty/JSON-Schema-Test-Suite/validation/tests/"
@@ -216,6 +226,8 @@ constexpr const char *kTestSuiteFiles[] = {
 
 const std::vector<const char *> kLocalTestFiles = {
     "draft6-draft7-features.json",
+    "id-anchor-base-uri.json",
+    "integer-multiple-of.json",
 };
 
 //
@@ -230,7 +242,8 @@ const std::vector<const char *> kLocalTestFiles = {
 // cases that would crash the test runner are not run at all.
 //
 // Every entry must refer to a file, test case and test that apply to the
-// dialect, so that entries do not outlive the test cases they describe.
+// dialect, so that entries do not outlive the test cases they describe. An
+// entry can be limited to one adapter, when only that adapter fails.
 //
 
 struct KnownFailure
@@ -239,6 +252,7 @@ struct KnownFailure
     const char *file;
     const char *testCase;
     const char *test;
+    const char *adapter = nullptr;
 };
 
 // clang-format off
@@ -257,24 +271,14 @@ constexpr KnownFailure kKnownFailures[] = {
     // The Draft 3 'time' format does not have a time offset, but validation
     // requires one by default
     { 3, "format-time.json", "validation of time strings (hh:mm:ss)", "a valid time string" },
+    { 3, "format-time.json", "validation of time strings (hh:mm:ss)", "midnight with padded components" },
+    { 3, "format-time.json", "validation of time strings (hh:mm:ss)", "last second of the day with padded components" },
 
     // Formats that are not supported
-    { 3, "format-email.json", nullptr, nullptr },
-    { 4, "format-email.json", nullptr, nullptr },
-    { 6, "format-email.json", nullptr, nullptr },
-    { 7, "format-email.json", nullptr, nullptr },
     { 7, "format-idn-email.json", nullptr, nullptr },
     { 7, "format-idn-hostname.json", nullptr, nullptr },
     { 7, "format-iri-reference.json", nullptr, nullptr },
     { 7, "format-iri.json", nullptr, nullptr },
-    { 3, "format-uri.json", nullptr, nullptr },
-    { 4, "format-uri.json", nullptr, nullptr },
-    { 6, "format-uri.json", nullptr, nullptr },
-    { 7, "format-uri.json", nullptr, nullptr },
-    { 6, "format-uri-reference.json", nullptr, nullptr },
-    { 7, "format-uri-reference.json", nullptr, nullptr },
-    { 6, "format-uri-template.json", nullptr, nullptr },
-    { 7, "format-uri-template.json", nullptr, nullptr },
 
     // A-labels are only checked against the syntax of RFC 1123, and are not
     // decoded to check them against the rules of IDNA2008
@@ -418,8 +422,9 @@ constexpr KnownFailure kKnownFailures[] = {
     { 7, "optional/bignum.json", "uniqueItems comparison with high precision", "distinct high-precision decimals are unique" },
     { 6, "optional/bignum.json", "uniqueItems comparison with high precision", "objects containing distinct decimals are unique" },
     { 7, "optional/bignum.json", "uniqueItems comparison with high precision", "objects containing distinct decimals are unique" },
-    { 3, "optional/zero-terminated-floats.json", nullptr, nullptr },
-    { 4, "optional/zero-terminated-floats.json", nullptr, nullptr },
+    // json11 does not distinguish a number such as 1.0 from the integer 1
+    { 3, "optional/zero-terminated-floats.json", nullptr, nullptr, "Json11Adapter" },
+    { 4, "optional/zero-terminated-floats.json", nullptr, nullptr, "Json11Adapter" },
 
     // 'contentEncoding' and 'contentMediaType' are not validated
     { 7, "optional/content.json", "validation of binary string-encoding", "an invalid base64 string (% is not a valid character)" },
@@ -441,17 +446,7 @@ struct CrashingTestCase
 };
 
 // clang-format off
-constexpr CrashingTestCase kCrashingTestCases[] = {
-    // Identifiers using URI schemes without an authority component are
-    // resolved as relative references, resulting in unbounded recursion
-    { 3, "id-legacy.json", "simple tag URI base URI with $ref via the tag URI (id)" },
-    { 3, "id-legacy.json", "simple base URI using an arbitrary URI scheme with $ref to that URI (id)" },
-    { 4, "id-legacy.json", "simple tag URI base URI with $ref via the tag URI (id)" },
-    { 4, "id-legacy.json", "simple base URI using an arbitrary URI scheme with $ref to that URI (id)" },
-    { 6, "id.json", "simple tag URI base URI with $ref via the tag URI" },
-    { 6, "id.json", "simple base URI using an arbitrary URI scheme with $ref to that URI" },
-    { 7, "id.json", "simple tag URI base URI with $ref via the tag URI" },
-    { 7, "id.json", "simple base URI using an arbitrary URI scheme with $ref to that URI" },
+const std::vector<CrashingTestCase> kCrashingTestCases = {
 };
 // clang-format on
 
@@ -476,6 +471,16 @@ constexpr UnparseableFile kUnparseableFiles[] = {
     // Poco::JSON rejects some integers that do not fit in a 64-bit integer,
     // such as -18446744073709551616, with "Not a valid unsigned integer"
     { "PocoJsonAdapter", "optional/bignum.json" },
+
+    // simdjson DOM rejects integers outside its supported 64-bit range.
+    { "SimdJsonAdapter", "optional/bignum.json" },
+
+    // yaml-cpp rejects escaped surrogate pairs, such as "\ud83d\udca9", with
+    // "invalid unicode"
+    { "YamlCppAdapter", "format-idn-email.json" },
+    { "YamlCppAdapter", "format-uri-template.json" },
+    { "YamlCppAdapter", "maxLength.json" },
+    { "YamlCppAdapter", "minLength.json" },
 };
 // clang-format on
 
@@ -551,10 +556,14 @@ bool supportsTags(const nlohmann::json &testCase, const Dialect &dialect)
  */
 const KnownFailure *findKnownFailure(int draft, const std::string &file,
                                      const std::string &testCase,
-                                     const std::string *test)
+                                     const std::string *test,
+                                     const std::string &adapter)
 {
     for (const KnownFailure &knownFailure : kKnownFailures) {
         if (knownFailure.draft != draft || file != knownFailure.file) {
+            continue;
+        }
+        if (knownFailure.adapter != nullptr && adapter != knownFailure.adapter) {
             continue;
         }
         if (knownFailure.testCase == nullptr) {
@@ -624,6 +633,14 @@ bool parseJson(const std::string &text, json11::Json &document)
 }
 #endif
 
+#ifdef VALIJSON_BUILD_SIMDJSON_ADAPTER
+bool parseJson(const std::string &text,
+               valijson::adapters::SimdJsonDocument &document)
+{
+    return document.parse(text) == simdjson::SUCCESS;
+}
+#endif
+
 bool parseJson(const std::string &text, Json::Value &document)
 {
     Json::CharReaderBuilder builder;
@@ -651,6 +668,18 @@ bool parseJson(const std::string &text, nlohmann::json &document)
     document = nlohmann::json::parse(text, nullptr, false);
     return !document.is_discarded();
 }
+
+#if VALIJSON_USE_EXCEPTIONS
+bool parseJson(const std::string &text, YAML::Node &document)
+{
+    try {
+        document = YAML::Load(text);
+        return true;
+    } catch (const YAML::Exception &) {
+        return false;
+    }
+}
+#endif
 
 #ifdef VALIJSON_BUILD_POCO_ADAPTER
 bool parseJson(const std::string &text, Poco::Dynamic::Var &document)
@@ -942,7 +971,8 @@ class TestValidator : public testing::TestWithParam<TestSuiteFile>
 #if VALIJSON_USE_EXCEPTIONS
         } catch (const std::exception &e) {
             const KnownFailure *knownFailure = findKnownFailure(
-                dialect.version, file, info.description, nullptr);
+                dialect.version, file, info.description, nullptr,
+                AdapterTraits<AdapterType>::adapterName());
             if (knownFailure) {
                 failed.insert(knownFailure);
             } else {
@@ -967,7 +997,8 @@ class TestValidator : public testing::TestWithParam<TestSuiteFile>
             const AdapterType data = testObject.find("data")->second;
 
             const KnownFailure *knownFailure = findKnownFailure(
-                dialect.version, file, info.description, &description);
+                dialect.version, file, info.description, &description,
+                AdapterTraits<AdapterType>::adapterName());
 
             bool valid = !shouldValidate;
             bool validWithResults = !shouldValidate;
@@ -1039,8 +1070,16 @@ TEST_P(TestValidator, TestSuiteFile)
                                                           testCases, failed);
     processTestCases<valijson::adapters::NlohmannJsonAdapter>(
         path, dialect, file, testCases, failed);
+#if VALIJSON_USE_EXCEPTIONS
+    processTestCases<valijson::adapters::YamlCppAdapter>(path, dialect, file,
+                                                         testCases, failed);
+#endif
 #ifdef VALIJSON_BUILD_POCO_ADAPTER
     processTestCases<valijson::adapters::PocoJsonAdapter>(path, dialect, file,
+                                                          testCases, failed);
+#endif
+#ifdef VALIJSON_BUILD_SIMDJSON_ADAPTER
+    processTestCases<valijson::adapters::SimdJsonAdapter>(path, dialect, file,
                                                           testCases, failed);
 #endif
 

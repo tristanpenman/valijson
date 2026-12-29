@@ -1,0 +1,52 @@
+{
+    "tests": [
+        {
+            "description": "a number with a fraction is not a multiple of an integer",
+            "compatibility": "4",
+            "schema": {
+                "multipleOf": 2
+            },
+            "tests": [
+                {
+                    "description": "4.5 is invalid",
+                    "data": 4.5,
+                    "valid": false
+                },
+                {
+                    "description": "0.5 is invalid",
+                    "data": 0.5,
+                    "valid": false
+                },
+                {
+                    "description": "a fraction near zero is invalid",
+                    "data": 1e-17,
+                    "valid": false
+                },
+                {
+                    "description": "4.0 is valid",
+                    "data": 4.0,
+                    "valid": true
+                }
+            ]
+        },
+        {
+            "description": "a number with a fraction is not divisible by an integer",
+            "compatibility": "<=3",
+            "schema": {
+                "divisibleBy": 2
+            },
+            "tests": [
+                {
+                    "description": "4.5 is invalid",
+                    "data": 4.5,
+                    "valid": false
+                },
+                {
+                    "description": "4.0 is valid",
+                    "data": 4.0,
+                    "valid": true
+                }
+            ]
+        }
+    ]
+}

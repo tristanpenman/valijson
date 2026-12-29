@@ -9,10 +9,13 @@
 #include <utility>
 
 #include <valijson/internal/date_time.hpp>
+#include <valijson/internal/email.hpp>
 #include <valijson/internal/hostname.hpp>
 #include <valijson/internal/ip_address.hpp>
 #include <valijson/internal/json_pointer.hpp>
 #include <valijson/internal/regex.hpp>
+#include <valijson/internal/uri.hpp>
+#include <valijson/internal/uri_template.hpp>
 #include <valijson/adapters/std_string_adapter.hpp>
 #include <valijson/constraints/concrete_constraints.hpp>
 #include <valijson/constraints/constraint_visitor.hpp>
@@ -51,6 +54,32 @@ inline bool isDoubleAnInteger(const AdapterType &target)
     return std::modf(value, &intPart) == 0.0;
 }
 
+inline bool isMultipleOfInteger(double value, int64_t divisor)
+{
+    if (divisor <= 0 || !std::isfinite(value) || std::trunc(value) != value) {
+        return false;
+    }
+
+    // INT64_MAX rounds up to 2^63 as a double.
+    const double int64LowerBound = static_cast<double>(std::numeric_limits<int64_t>::min());
+    if (value >= int64LowerBound && value < -int64LowerBound) {
+        return static_cast<int64_t>(value) % divisor == 0;
+    }
+
+    // Express the magnitude as an integer significand times a power of two.
+    int exponent = 0;
+    const double fraction = std::frexp(std::fabs(value), &exponent);
+    constexpr int significandBits = std::numeric_limits<double>::digits;
+    const auto significand = static_cast<uint64_t>(std::ldexp(fraction, significandBits));
+
+    // Cancel shared factors of two. Any powers of two left in the value
+    // are coprime to the remaining divisor.
+    for (int shift = exponent - significandBits; shift > 0 && divisor % 2 == 0; --shift) {
+        divisor /= 2;
+    }
+    return significand % static_cast<uint64_t>(divisor) == 0;
+}
+
 }  // namespace detail
 
 /**
@@ -77,18 +106,21 @@ public:
      *                      stop immediately.
      * @param  regexesCache Cache of already created RegexEngine objects for pattern
      *                      constraints.
+     * @param  strictNumbers Require values matching the number type to be finite.
      */
     ValidationVisitor(const AdapterType &target,
                       ValidationResults::Path path,
                       const bool strictTypes,
                       const bool strictDateTime,
                       ValidationResults *results,
-                      std::unordered_map<std::string, RegexEngine>& regexesCache)
+                      std::unordered_map<std::string, RegexEngine>& regexesCache,
+                      const bool strictNumbers = false)
       : m_target(target),
         m_path(std::move(path)),
         m_results(results),
         m_strictTypes(strictTypes),
         m_strictDateTime(strictDateTime),
+        m_strictNumbers(strictNumbers),
         m_regexesCache(regexesCache) { }
 
     /**
@@ -189,7 +221,7 @@ public:
         ValidationResults *childResults = (m_results) ? &newResults : nullptr;
 
         ValidationVisitor<AdapterType, RegexEngine> v(
-            m_target, m_path, m_strictTypes, m_strictDateTime, childResults, m_regexesCache);
+            m_target, m_path, m_strictTypes, m_strictDateTime, childResults, m_regexesCache, m_strictNumbers);
 
         constraint.applyToSubschemas(
                 ValidateSubschemas(m_target, m_path, false, true, v, childResults, &numValidated, nullptr));
@@ -222,8 +254,8 @@ public:
         ValidationResults* conditionalResults = (m_results) ? &newResults : nullptr;
 
         // Create a validator to evaluate the conditional
-        ValidationVisitor ifValidator(m_target, m_path, m_strictTypes, m_strictDateTime, nullptr, m_regexesCache);
-        ValidationVisitor thenElseValidator(m_target, m_path, m_strictTypes, m_strictDateTime, conditionalResults, m_regexesCache);
+        ValidationVisitor ifValidator(m_target, m_path, m_strictTypes, m_strictDateTime, nullptr, m_regexesCache, m_strictNumbers);
+        ValidationVisitor thenElseValidator(m_target, m_path, m_strictTypes, m_strictDateTime, conditionalResults, m_regexesCache, m_strictNumbers);
 
         bool validated = false;
         if (ifValidator.validateSchema(*constraint.getIfSubschema())) {
@@ -287,7 +319,7 @@ public:
 
         bool validated = false;
         for (const auto &el : arr) {
-            ValidationVisitor containsValidator(el, m_path, m_strictTypes, m_strictDateTime, nullptr, m_regexesCache);
+            ValidationVisitor containsValidator(el, m_path, m_strictTypes, m_strictDateTime, nullptr, m_regexesCache, m_strictNumbers);
             if (containsValidator.validateSchema(*subschema)) {
                 validated = true;
                 break;
@@ -503,6 +535,17 @@ public:
                     m_path, "String should be a valid Relative JSON Pointer");
             }
             return false;
+        } else if (format == "uri-template") {
+            // Matches URI Templates like: http://example.com/{term:1}/{term}
+            if (internal::uri_template::isUriTemplate(s)) {
+                return true;
+            }
+
+            if (m_results) {
+                m_results->pushError(m_path,
+                                     "String should be a valid URI Template");
+            }
+            return false;
         } else if (format == "regex") {
             // Matches regular expressions that the regular expression engine
             // can compile. Compilation errors can only be detected when
@@ -520,6 +563,38 @@ public:
             }
 #endif
             return true;
+        } else if (format == "uri") {
+            // Matches URIs like: http://example.com/path?query#fragment
+            if (internal::uri::isUri(s)) {
+                return true;
+            }
+
+            if (m_results) {
+                m_results->pushError(m_path, "String should be a valid URI");
+            }
+            return false;
+        } else if (format == "uri-reference") {
+            // Matches URIs and relative references like: ../path?query#fragment
+            if (internal::uri::isUriReference(s)) {
+                return true;
+            }
+
+            if (m_results) {
+                m_results->pushError(m_path,
+                                     "String should be a valid URI reference");
+            }
+            return false;
+        } else if (format == "email") {
+            // Matches e-mail addresses like: joe.bloggs@example.com
+            if (internal::isEmail(s)) {
+                return true;
+            }
+
+            if (m_results) {
+                m_results->pushError(m_path,
+                                     "String should be a valid e-mail address");
+            }
+            return false;
         }
 
         return true;
@@ -578,7 +653,7 @@ public:
             constraint.applyToItemSubschemas(
                     ValidateItems(arr, m_path, true, m_results != nullptr,
                             m_strictTypes, m_strictDateTime, m_results, &numValidated,
-                            &validated, m_regexesCache));
+                            &validated, m_regexesCache, m_strictNumbers));
 
             if (!m_results && !validated) {
                 return false;
@@ -605,7 +680,7 @@ public:
                     });
 
                     ValidationVisitor<AdapterType, RegexEngine> validator(
-                        *itr, newPath, m_strictTypes, m_strictDateTime, m_results, m_regexesCache);
+                        *itr, newPath, m_strictTypes, m_strictDateTime, m_results, m_regexesCache, m_strictNumbers);
 
                     if (!validator.validateSchema(*additionalItemsSubschema)) {
                         if (m_results) {
@@ -655,26 +730,24 @@ public:
             return false;
         }
 
-        const double maximum = constraint.getMaximum();
-
-        if (constraint.getExclusiveMaximum()) {
-            if (value >= maximum) {
-                if (m_results) {
-                    m_results->pushError(m_path, "Expected number less than " + std::to_string(maximum));
-                }
-
-                return false;
-            }
-
-        } else if (value > maximum) {
-            if (m_results) {
-                m_results->pushError(m_path, "Expected number less than or equal to " + std::to_string(maximum));
-            }
-
-            return false;
+        if (m_strictNumbers && !std::isfinite(value)) {
+            return true;
         }
 
-        return true;
+        const double maximum = constraint.getMaximum();
+        const bool exclusive = constraint.getExclusiveMaximum();
+        const bool violatesBound = std::isnan(value) ||
+                (exclusive ? value >= maximum : value > maximum);
+        if (!violatesBound) {
+            return true;
+        }
+
+        if (m_results) {
+            const char *message = exclusive ? "Expected number less than "
+                                            : "Expected number less than or equal to ";
+            m_results->pushError(m_path, message + std::to_string(maximum));
+        }
+        return false;
     }
 
     /**
@@ -780,25 +853,24 @@ public:
             return false;
         }
 
-        const double minimum = constraint.getMinimum();
-
-        if (constraint.getExclusiveMinimum()) {
-            if (value <= minimum) {
-                if (m_results) {
-                    m_results->pushError(m_path, "Expected number greater than " + std::to_string(minimum));
-                }
-
-                return false;
-            }
-        } else if (value < minimum) {
-            if (m_results) {
-                m_results->pushError(m_path, "Expected number greater than or equal to " + std::to_string(minimum));
-            }
-
-            return false;
+        if (m_strictNumbers && !std::isfinite(value)) {
+            return true;
         }
 
-        return true;
+        const double minimum = constraint.getMinimum();
+        const bool exclusive = constraint.getExclusiveMinimum();
+        const bool violatesBound = std::isnan(value) ||
+                (exclusive ? value <= minimum : value < minimum);
+        if (!violatesBound) {
+            return true;
+        }
+
+        if (m_results) {
+            const char *message = exclusive ? "Expected number greater than "
+                                            : "Expected number greater than or equal to ";
+            m_results->pushError(m_path, message + std::to_string(minimum));
+        }
+        return false;
     }
 
     /**
@@ -969,14 +1041,16 @@ public:
     {
         const int64_t divisor = constraint.getDivisor();
 
-        int64_t i = 0;
+        bool isMultiple;
         if (m_target.maybeInteger()) {
+            int64_t i = 0;
             if (!m_target.asInteger(i)) {
                 if (m_results) {
                     m_results->pushError(m_path, "Value could not be converted to an integer for multipleOf check");
                 }
                 return false;
             }
+            isMultiple = divisor > 0 && i % divisor == 0;
         } else if (m_target.maybeDouble()) {
             double d;
             if (!m_target.asDouble(d)) {
@@ -985,36 +1059,16 @@ public:
                 }
                 return false;
             }
-            // Casting a double outside the range of int64_t is undefined
-            // behaviour, so check those values in floating point instead.
-            if (d < static_cast<double>(std::numeric_limits<int64_t>::min()) ||
-                    d > static_cast<double>(std::numeric_limits<int64_t>::max())) {
-                if (fabs(remainder(d, static_cast<double>(divisor))) >
-                        std::numeric_limits<double>::epsilon()) {
-                    if (m_results) {
-                        m_results->pushError(m_path, "Value should be a multiple of " + std::to_string(divisor));
-                    }
-                    return false;
-                }
-                return true;
-            }
-            i = static_cast<int64_t>(d);
+            isMultiple = detail::isMultipleOfInteger(d, divisor);
         } else {
             return true;
         }
 
-        if (i == 0) {
-            return true;
+        if (!isMultiple && m_results) {
+            m_results->pushError(m_path, "Value should be a multiple of " + std::to_string(divisor));
         }
 
-        if (i % divisor != 0) {
-            if (m_results) {
-                m_results->pushError(m_path, "Value should be a multiple of " + std::to_string(divisor));
-            }
-            return false;
-        }
-
-        return true;
+        return isMultiple;
     }
 
     /**
@@ -1036,7 +1090,7 @@ public:
             return false;
         }
 
-        ValidationVisitor<AdapterType, RegexEngine> v(m_target, m_path, m_strictTypes, m_strictDateTime, nullptr, m_regexesCache);
+        ValidationVisitor<AdapterType, RegexEngine> v(m_target, m_path, m_strictTypes, m_strictDateTime, nullptr, m_regexesCache, m_strictNumbers);
         if (v.validateSchema(*subschema)) {
             if (m_results) {
                 m_results->pushError(m_path,
@@ -1063,7 +1117,7 @@ public:
         ValidationResults newResults;
         ValidationResults *childResults = (m_results) ? &newResults : nullptr;
         ValidationVisitor<AdapterType, RegexEngine> v(
-            m_target, m_path, m_strictTypes, m_strictDateTime, childResults, m_regexesCache);
+            m_target, m_path, m_strictTypes, m_strictDateTime, childResults, m_regexesCache, m_strictNumbers);
 
         constraint.applyToSubschemas(
                 ValidateSubschemas(m_target, m_path, true, true, v, childResults, &numValidated, nullptr));
@@ -1172,7 +1226,7 @@ public:
                 ValidatePropertySubschemas(
                         object, m_path, true, m_results != nullptr, true, m_strictTypes,
                         m_strictDateTime, m_results,
-                        &propertiesMatched, &validated, m_regexesCache));
+                        &propertiesMatched, &validated, m_regexesCache, m_strictNumbers));
 
         // Exit early if validation failed, and we're not collecting exhaustive
         // validation results
@@ -1186,7 +1240,7 @@ public:
                 ValidatePatternPropertySubschemas(
                         object, m_path, true, false, true, m_strictTypes, m_strictDateTime,
                         m_results, &propertiesMatched,
-                        &validated, m_regexesCache));
+                        &validated, m_regexesCache, m_strictNumbers));
 
         // Validate against additionalProperties subschema for any properties
         // that have not yet been matched
@@ -1223,7 +1277,7 @@ public:
                 });
 
                 // Create a validator to validate the property's value
-                ValidationVisitor validator(m.second, newPath, m_strictTypes, m_strictDateTime, m_results, m_regexesCache);
+                ValidationVisitor validator(m.second, newPath, m_strictTypes, m_strictDateTime, m_results, m_regexesCache, m_strictNumbers);
                 if (!validator.validateSchema(*additionalPropertiesSubschema)) {
                     if (m_results) {
                         m_results->pushError(m_path, "Failed to validate against additional properties schema.");
@@ -1250,17 +1304,23 @@ public:
             return true;
         }
 
+        bool validated = true;
         for (const typename AdapterType::ObjectMember m : m_target.asObject()) {
             adapters::StdStringAdapter stringAdapter(m.first);
             ValidationVisitor<adapters::StdStringAdapter, RegexEngine> validator(
-                stringAdapter, m_path, m_strictTypes, m_strictDateTime, nullptr, m_regexesCache);
+                stringAdapter, m_path, m_strictTypes, m_strictDateTime, nullptr, m_regexesCache, m_strictNumbers);
 
             if (!validator.validateSchema(*constraint.getSubschema())) {
-                return false;
+                if (!m_results) {
+                    return false;
+                }
+                m_results->pushError(m_path, "Failed to validate property name '" + m.first +
+                        "' against 'propertyNames' subschema.");
+                validated = false;
             }
         }
 
-        return true;
+        return validated;
     }
 
     /**
@@ -1327,7 +1387,7 @@ public:
 
             // Create a validator for the current array item
             ValidationVisitor<AdapterType, RegexEngine> validationVisitor(
-                item, newPath, m_strictTypes, m_strictDateTime, m_results, m_regexesCache);
+                item, newPath, m_strictTypes, m_strictDateTime, m_results, m_regexesCache, m_strictNumbers);
 
             // Perform validation
             if (!validationVisitor.validateSchema(*itemsSubschema)) {
@@ -1361,7 +1421,8 @@ public:
         {
             // ValidateNamedTypes functor assumes target is invalid
             bool validated = false;
-            constraint.applyToNamedTypes(ValidateNamedTypes(m_target, false, true, m_strictTypes, &validated));
+            constraint.applyToNamedTypes(ValidateNamedTypes(m_target, false, true, m_strictTypes, m_strictNumbers,
+                    constraint.getIntegralNumbersAreIntegers(), &validated));
             if (validated) {
                 return true;
             }
@@ -1593,13 +1654,15 @@ private:
                 ValidationResults *results,
                 unsigned int *numValidated,
                 bool *validated,
-                std::unordered_map<std::string, RegexEngine>& regexesCache)
+                std::unordered_map<std::string, RegexEngine>& regexesCache,
+                bool strictNumbers)
           : m_arr(arr),
             m_path(path),
             m_continueOnSuccess(continueOnSuccess),
             m_continueOnFailure(continueOnFailure),
             m_strictTypes(strictTypes),
             m_strictDateTime(strictDateTime),
+            m_strictNumbers(strictNumbers),
             m_results(results),
             m_numValidated(numValidated),
             m_validated(validated),
@@ -1624,7 +1687,7 @@ private:
             itr.advance(index);
 
             // Validate current array item
-            ValidationVisitor validator(*itr, newPath, m_strictTypes, m_strictDateTime, m_results, m_regexesCache);
+            ValidationVisitor validator(*itr, newPath, m_strictTypes, m_strictDateTime, m_results, m_regexesCache, m_strictNumbers);
             if (validator.validateSchema(*subschema)) {
                 if (m_numValidated) {
                     (*m_numValidated)++;
@@ -1652,6 +1715,7 @@ private:
         bool m_continueOnFailure;
         bool m_strictTypes;
         bool m_strictDateTime;
+        bool m_strictNumbers;
         ValidationResults * const m_results;
         unsigned int * const m_numValidated;
         bool * const m_validated;
@@ -1668,11 +1732,15 @@ private:
                 bool continueOnSuccess,
                 bool continueOnFailure,
                 bool strictTypes,
+                bool strictNumbers,
+                bool integralNumbersAreIntegers,
                 bool *validated)
           : m_target(target),
             m_continueOnSuccess(continueOnSuccess),
             m_continueOnFailure(continueOnFailure),
             m_strictTypes(strictTypes),
+            m_strictNumbers(strictNumbers),
+            m_integralNumbersAreIntegers(integralNumbersAreIntegers),
             m_validated(validated) { }
 
         bool operator()(constraints::TypeConstraint::JsonType jsonType) const
@@ -1692,18 +1760,23 @@ private:
                 valid = m_target.isBool() || (!m_strictTypes && m_target.maybeBool());
                 break;
             case TypeConstraint::kInteger:
-                // JSON Schema considers a JSON number with a zero fractional
-                // part to be an integer regardless of representation, so an
-                // exact-integer double satisfies the integer type even in
-                // strict mode.
-                valid = m_target.isInteger() || detail::isDoubleAnInteger(m_target)
-                        || (!m_strictTypes && m_target.maybeInteger());
+                // JSON Schema Draft 6 and later consider a JSON number with
+                // a zero fractional part to be an integer regardless of
+                // representation, so an exact-integer double satisfies the
+                // integer type even in strict mode. Drafts 3 and 4 do not.
+                valid = m_target.isInteger() ||
+                        (m_integralNumbersAreIntegers && detail::isDoubleAnInteger(m_target)) ||
+                        (!m_strictTypes && m_target.maybeInteger());
                 break;
             case TypeConstraint::kNull:
                 valid = m_target.isNull() || (!m_strictTypes && m_target.maybeNull());
                 break;
             case TypeConstraint::kNumber:
                 valid = m_target.isNumber() || (!m_strictTypes && m_target.maybeDouble());
+                if (valid && m_strictNumbers && !m_target.isInteger()) {
+                    double number = 0.0;
+                    valid = m_target.asDouble(number) && std::isfinite(number);
+                }
                 break;
             case TypeConstraint::kObject:
                 valid = m_target.isObject();
@@ -1727,6 +1800,8 @@ private:
         const bool m_continueOnSuccess;
         const bool m_continueOnFailure;
         const bool m_strictTypes;
+        const bool m_strictNumbers;
+        const bool m_integralNumbersAreIntegers;
         bool * const m_validated;
     };
 
@@ -1747,7 +1822,8 @@ private:
                 ValidationResults *results,
                 std::set<std::string> *propertiesMatched,
                 bool *validated,
-                std::unordered_map<std::string, RegexEngine>& regexesCache)
+                std::unordered_map<std::string, RegexEngine>& regexesCache,
+                bool strictNumbers)
           : m_object(object),
             m_path(path),
             m_continueOnSuccess(continueOnSuccess),
@@ -1755,6 +1831,7 @@ private:
             m_continueIfUnmatched(continueIfUnmatched),
             m_strictTypes(strictTypes),
             m_strictDateTime(strictDateTime),
+            m_strictNumbers(strictNumbers),
             m_results(results),
             m_propertiesMatched(propertiesMatched),
             m_validated(validated),
@@ -1793,7 +1870,7 @@ private:
                     });
 
                     // Recursively validate property's value
-                    ValidationVisitor validator(m.second, newPath, m_strictTypes, m_strictDateTime, m_results, m_regexesCache);
+                    ValidationVisitor validator(m.second, newPath, m_strictTypes, m_strictDateTime, m_results, m_regexesCache, m_strictNumbers);
                     if (validator.validateSchema(*subschema)) {
                         continue;
                     }
@@ -1829,6 +1906,7 @@ private:
         const bool m_continueIfUnmatched;
         const bool m_strictTypes;
         const bool m_strictDateTime;
+        const bool m_strictNumbers;
         ValidationResults * const m_results;
         std::set<std::string> * const m_propertiesMatched;
         bool * const m_validated;
@@ -1852,7 +1930,8 @@ private:
                 ValidationResults *results,
                 std::set<std::string> *propertiesMatched,
                 bool *validated,
-                std::unordered_map<std::string, RegexEngine>& regexesCache)
+                std::unordered_map<std::string, RegexEngine>& regexesCache,
+                bool strictNumbers)
           : m_object(object),
             m_path(path),
             m_continueOnSuccess(continueOnSuccess),
@@ -1860,6 +1939,7 @@ private:
             m_continueIfUnmatched(continueIfUnmatched),
             m_strictTypes(strictTypes),
             m_strictDateTime(strictDateTime),
+            m_strictNumbers(strictNumbers),
             m_results(results),
             m_propertiesMatched(propertiesMatched),
             m_validated(validated),
@@ -1886,7 +1966,7 @@ private:
             });
 
             // Recursively validate property's value
-            ValidationVisitor validator(itr->second, newPath, m_strictTypes, m_strictDateTime, m_results, m_regexesCache);
+            ValidationVisitor validator(itr->second, newPath, m_strictTypes, m_strictDateTime, m_results, m_regexesCache, m_strictNumbers);
             if (validator.validateSchema(*subschema)) {
                 return m_continueOnSuccess;
             }
@@ -1911,6 +1991,7 @@ private:
         const bool m_continueIfUnmatched;
         const bool m_strictTypes;
         const bool m_strictDateTime;
+        const bool m_strictNumbers;
         ValidationResults * const m_results;
         std::set<std::string> * const m_propertiesMatched;
         bool * const m_validated;
@@ -2059,6 +2140,9 @@ private:
 
     /// Option to parse date/time values strictly, according to RFC-3999
     bool m_strictDateTime;
+
+    /// Option to require finite values for the number type
+    bool m_strictNumbers;
 
     /// Cached regex objects for pattern constraint
     std::unordered_map<std::string, RegexEngine>& m_regexesCache;
