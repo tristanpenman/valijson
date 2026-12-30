@@ -188,6 +188,7 @@ if(valijson_BUILD_TESTS)
         tests/test_fetch_relative_uri_document_callback.cpp
         tests/test_fetch_urn_document_callback.cpp
         tests/test_email.cpp
+        tests/test_exception_safety.cpp
         tests/test_hostname.cpp
         tests/test_integer_type.cpp
         tests/test_json_pointer.cpp
