@@ -381,6 +381,36 @@ TEST_F(TestYamlCppAdapter, UniqueItemsAliasToLongNumber)
     EXPECT_LT(elapsed.count(), 2);
 }
 
+TEST_F(TestYamlCppAdapter, UniqueItemsManyLargeStrings)
+{
+    // Distinct large strings are stored once each, so digesting them
+    // is linear in the size of the document. Charging a multiple of
+    // each string's length against the array-wide budget exhausted
+    // that budget after a few dozen elements and left the rest to
+    // pairwise comparison, which copies both strings for every pair
+    // and took longer than the original pairwise scan (1,000 strings
+    // of 100 KB: 23.4 s, against 6.4 s pairwise).
+    YAML::Node document(YAML::NodeType::Sequence);
+    for (int i = 0; i < 300; ++i) {
+        std::string value(100 * 1024, 'a');
+        value.replace(0, std::to_string(i).size(), std::to_string(i));
+        document.push_back(value);
+    }
+
+    const YAML::Node schemaNode = YAML::Load("{type: array, uniqueItems: true}");
+    valijson::Schema schema;
+    valijson::SchemaParser parser;
+    parser.populateSchema(valijson::adapters::YamlCppAdapter(schemaNode), schema);
+
+    valijson::Validator validator;
+    const auto start = std::chrono::steady_clock::now();
+    EXPECT_TRUE(validator.validate(schema,
+            valijson::adapters::YamlCppAdapter(document), nullptr));
+    const auto elapsed = std::chrono::duration_cast<std::chrono::seconds>(
+            std::chrono::steady_clock::now() - start);
+    EXPECT_LT(elapsed.count(), 2);
+}
+
 TEST_F(TestYamlCppAdapter, UniqueItemsNonScalarKey)
 {
     // A map whose key is not a scalar cannot be presented with string
