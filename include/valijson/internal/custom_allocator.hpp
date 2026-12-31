@@ -1,6 +1,9 @@
 #pragma once
 
 #include <limits>
+#include <new>
+
+#include <valijson/exceptions.hpp>
 
 namespace valijson {
 namespace internal {
@@ -67,7 +70,24 @@ public:
 
     pointer allocate(size_type cnt, const void * = nullptr)
     {
-        return reinterpret_cast<pointer>(m_allocFn(cnt * sizeof(T)));
+        if (cnt > max_size()) {
+#if VALIJSON_USE_EXCEPTIONS
+            throw std::bad_alloc();
+#else
+            throwRuntimeError("Failed to allocate memory");
+#endif
+        }
+
+        void *ptr = m_allocFn(cnt * sizeof(T));
+        if (!ptr && cnt > 0) {
+#if VALIJSON_USE_EXCEPTIONS
+            throw std::bad_alloc();
+#else
+            throwRuntimeError("Failed to allocate memory");
+#endif
+        }
+
+        return static_cast<pointer>(ptr);
     }
 
     void deallocate(pointer p, size_type)

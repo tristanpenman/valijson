@@ -192,7 +192,7 @@ public:
 
     ConstConstraint(const ConstConstraint &other)
       : BasicConstraint(other),
-        m_value(other.m_value->clone()) { }
+        m_value(other.m_value ? other.m_value->clone() : nullptr) { }
 
     adapters::FrozenValue * getValue() const
     {
