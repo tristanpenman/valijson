@@ -101,8 +101,8 @@ jobs:
       run: ./test_suite
 
   build-macos:
-    name: Build (Apple Clang 21)
-    runs-on: macos-26
+    name: Build (Apple Clang 21, Xcode 27.3)
+    runs-on: xcode-27
     env:
       CC: clang
       CXX: clang++
@@ -112,8 +112,8 @@ jobs:
       with:
         submodules: 'recursive'
 
-    - name: Select Xcode 26.6
-      run: sudo xcode-select --switch /Applications/Xcode_26.6.app/Contents/Developer
+    - name: Select Xcode 27.3
+      run: sudo xcode-select --switch /Applications/Xcode_27.3.app/Contents/Developer
 
     - name: Install dependencies
       run: brew install boost poco qt curlpp
