@@ -471,7 +471,7 @@ simdjson is built from the `thirdparty/simdjson` submodule. Set `valijson_EXCLUD
 Valijson supports JSON documents loaded using various JSON parser libraries. The list below gives the bundled version where a dependency is included as a submodule, or a supported baseline for dependencies that must be installed separately:
 
  - [boost::property\_tree 1.54](http://www.boost.org/doc/libs/1_54_0/doc/html/boost_propertytree/synopsis.html)
- - [Boost.JSON 1.75](https://www.boost.org/doc/libs/1_75_0/libs/json/doc/html/index.html)
+ - [Boost.JSON 1.75](https://www.boost.org/doc/libs/1_75_0/libs/json/doc/html/index.html) (Boost 1.93 and later also require Boost.Charconv)
  - [json11 (commit 2df9473)](https://github.com/dropbox/json11/tree/2df9473fb3605980db55ecddf34392a2e832ad35)
  - [jsoncpp 1.9.5](https://github.com/open-source-parsers/jsoncpp/releases/tag/1.9.5)
  - [nlohmann/json 3.1.2](https://github.com/nlohmann/json/releases/tag/v3.1.2)

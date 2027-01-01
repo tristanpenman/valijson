@@ -169,7 +169,9 @@ include_directories(include SYSTEM
 
 if(valijson_BUILD_TESTS)
     if(NOT valijson_EXCLUDE_BOOST)
-        find_package(Boost)
+        # Boost.JSON depends on the compiled Boost.Charconv library since Boost 1.93.0, even when it
+        # is used as a header-only library. Older versions of Boost may not provide it.
+        find_package(Boost OPTIONAL_COMPONENTS charconv)
     endif()
 
     # Build local gtest
