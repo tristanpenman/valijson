@@ -1,6 +1,6 @@
 # OSS-Fuzz Issues for Valijson
 
-This list was compiled from the public OSS-Fuzz Issue Tracker search for `valijson` and the corresponding public issue pages on 2026-11-24.
+This list was compiled from the public OSS-Fuzz Issue Tracker search for `valijson` and the corresponding public issue pages on 2027-01-01.
 
 Source listing: <https://issues.oss-fuzz.com/issues?q=valijson>
 
@@ -8,16 +8,15 @@ Some C++ symbols are truncated in the Issue Tracker's displayed title or crash-s
 
 ## Summary
 
-- Open issues still needing attention: 9 (up from 7 in the 2026-07-24 snapshot)
-- Issues verified since the previous snapshot: 0
-- Issues closed as not reproducible since the previous snapshot: 1 ([427531814](https://issues.oss-fuzz.com/issues/427531814))
+- Open issues still needing attention: 8 (down from 9 in the 2026-11-24 snapshot)
+- Issues verified since the previous snapshot: 1 ([524158373](https://issues.oss-fuzz.com/issues/524158373))
+- Issues closed as not reproducible since the previous snapshot: 0
 
 ## Open Issues
 
 | Issue                                                     | Status | Priority | Finding                         | Engine / job                         | Crash state                                                                                                                                                             |
 | --------------------------------------------------------- | ------ | -------- | ------------------------------- | ------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | [541577186](https://issues.oss-fuzz.com/issues/541577186) | New    | P2       | Stack-overflow                  | libFuzzer / libfuzzer_asan_valijson  | `std::__1::__wrap_iter<char const*> std::__1::basic_regex<char, std::__1::regex_t` (x3)                                                                                 |
-| [524158373](https://issues.oss-fuzz.com/issues/524158373) | New    | P2       | Stack-overflow                  | libFuzzer / libfuzzer_ubsan_valijson | `valijson::Subschema const* valijson::SchemaParser::makeOrReuseSchema<valijson::a`                                                                                      |
 | [490886677](https://issues.oss-fuzz.com/issues/490886677) | New    | P2       | Stack-overflow                  | honggfuzz / honggfuzz_asan_valijson  | `fuzzer`                                                                                                                                                                |
 | [444637784](https://issues.oss-fuzz.com/issues/444637784) | New    | P2       | Timeout (exceeds 60 secs)       | libFuzzer / libfuzzer_ubsan_valijson | `fuzzer` (flagged flaky / Unreproducible 2026-11-15)                                                                                                                    |
 | [444619048](https://issues.oss-fuzz.com/issues/444619048) | New    | P2       | Stack-overflow                  | honggfuzz / honggfuzz_asan_valijson  | `std::__1::__wrap_iter<char const*> std::__1::basic_regex<char, std::__1::regex_t` / `std::__1::__wrap_iter<char const*> std::__1::basic_regex<char, std::__1::regex_t` |
@@ -28,10 +27,11 @@ Some C++ symbols are truncated in the Issue Tracker's displayed title or crash-s
 
 ## Recently Verified Issues
 
-The Issue Tracker currently reports 36 Valijson issues as verified, unchanged since the 2026-07-24 snapshot. The issues below were verified in June 2026.
+The Issue Tracker currently reports 37 Valijson issues as verified, up from 36 in the 2026-11-24 snapshot. Of the issues below, 524158373 was verified on 2026-11-29 and the others were verified in June 2026.
 
 | Issue                                                     | Status   | Priority | Finding        | Engine / job                         | Crash state                                                                                                                                                             |
 | --------------------------------------------------------- | -------- | -------- | -------------- | ------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| [524158373](https://issues.oss-fuzz.com/issues/524158373) | Verified | P2       | Stack-overflow | libFuzzer / libfuzzer_ubsan_valijson | `valijson::Subschema const* valijson::SchemaParser::makeOrReuseSchema<valijson::a`                                                                                      |
 | [492643990](https://issues.oss-fuzz.com/issues/492643990) | Verified | P2       | Stack-overflow | libFuzzer / libfuzzer_ubsan_valijson | `std::__1::basic_string<char, std::__1::char_traits<char>, std::__1::allocator<ch` / `bool valijson::ValidationVisitor<valijson::adapters::GenericRapidJsonAdapter<rap` |
 | [484281247](https://issues.oss-fuzz.com/issues/484281247) | Verified | P2       | Stack-overflow | libFuzzer / libfuzzer_ubsan_valijson | `HandleDynamicTypeCacheMiss` / `valijson::ValidationVisitor<valijson::adapters::GenericRapidJsonAdapter<rapidjso`                                                       |
 | [473895988](https://issues.oss-fuzz.com/issues/473895988) | Verified | P2       | Stack-overflow | libFuzzer / libfuzzer_ubsan_valijson | `std::__1::basic_string<char, std::__1::char_traits<char>, std::__1::allocator<ch` / `rapidjson::GenericMemberIterator<false, rapidjson::UTF8<char>, rapidjson::Memory` |
