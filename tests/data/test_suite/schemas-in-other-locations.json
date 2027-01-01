@@ -1,0 +1,270 @@
+{
+    "tests": [
+        {
+            "description": "identifiers in the definitions of a document with a $ref at its root (id)",
+            "compatibility": "=4",
+            "schema": {
+                "id": "http://example.com/schemas/root.json",
+                "$ref": "#/definitions/root",
+                "definitions": {
+                    "root": {
+                        "properties": {
+                            "byUri": {
+                                "$ref": "item.json"
+                            },
+                            "byName": {
+                                "$ref": "#name"
+                            },
+                            "byPointer": {
+                                "$ref": "root.json#/definitions/name"
+                            }
+                        }
+                    },
+                    "item": {
+                        "id": "item.json",
+                        "type": "string"
+                    },
+                    "name": {
+                        "id": "#name",
+                        "type": "integer"
+                    }
+                }
+            },
+            "tests": [
+                {
+                    "description": "values with the types of the schemas are valid",
+                    "data": {
+                        "byUri": "a",
+                        "byName": 1,
+                        "byPointer": 1
+                    },
+                    "valid": true
+                },
+                {
+                    "description": "an integer is invalid for the URI",
+                    "data": {
+                        "byUri": 1
+                    },
+                    "valid": false
+                },
+                {
+                    "description": "a string is invalid for the plain name",
+                    "data": {
+                        "byName": "a"
+                    },
+                    "valid": false
+                },
+                {
+                    "description": "a string is invalid for the JSON Pointer",
+                    "data": {
+                        "byPointer": "a"
+                    },
+                    "valid": false
+                }
+            ]
+        },
+        {
+            "description": "identifiers in the definitions of a document with a $ref at its root",
+            "compatibility": "6",
+            "schema": {
+                "$id": "http://example.com/schemas/root.json",
+                "$ref": "#/definitions/root",
+                "definitions": {
+                    "root": {
+                        "properties": {
+                            "byUri": {
+                                "$ref": "item.json"
+                            },
+                            "byName": {
+                                "$ref": "#name"
+                            },
+                            "byPointer": {
+                                "$ref": "root.json#/definitions/name"
+                            }
+                        }
+                    },
+                    "item": {
+                        "$id": "item.json",
+                        "type": "string"
+                    },
+                    "name": {
+                        "$id": "#name",
+                        "type": "integer"
+                    }
+                }
+            },
+            "tests": [
+                {
+                    "description": "values with the types of the schemas are valid",
+                    "data": {
+                        "byUri": "a",
+                        "byName": 1,
+                        "byPointer": 1
+                    },
+                    "valid": true
+                },
+                {
+                    "description": "an integer is invalid for the URI",
+                    "data": {
+                        "byUri": 1
+                    },
+                    "valid": false
+                },
+                {
+                    "description": "a string is invalid for the plain name",
+                    "data": {
+                        "byName": "a"
+                    },
+                    "valid": false
+                },
+                {
+                    "description": "a string is invalid for the JSON Pointer",
+                    "data": {
+                        "byPointer": "a"
+                    },
+                    "valid": false
+                }
+            ]
+        },
+        {
+            "description": "identifiers beneath a keyword that is only known to later drafts (id)",
+            "compatibility": "=4",
+            "schema": {
+                "properties": {
+                    "byUri": {
+                        "$ref": "http://example.com/item.json"
+                    },
+                    "byName": {
+                        "$ref": "#name"
+                    },
+                    "nested": {
+                        "$ref": "#/$defs/item/properties/id"
+                    }
+                },
+                "$defs": {
+                    "item": {
+                        "id": "http://example.com/item.json",
+                        "type": "object",
+                        "properties": {
+                            "id": {
+                                "$ref": "id.json"
+                            }
+                        }
+                    },
+                    "name": {
+                        "id": "#name",
+                        "type": "integer"
+                    },
+                    "id": {
+                        "id": "http://example.com/id.json",
+                        "type": "string"
+                    }
+                }
+            },
+            "tests": [
+                {
+                    "description": "values with the types of the schemas are valid",
+                    "data": {
+                        "byUri": {
+                            "id": "a"
+                        },
+                        "byName": 1,
+                        "nested": "a"
+                    },
+                    "valid": true
+                },
+                {
+                    "description": "a string is invalid for the URI",
+                    "data": {
+                        "byUri": "a"
+                    },
+                    "valid": false
+                },
+                {
+                    "description": "a string is invalid for the plain name",
+                    "data": {
+                        "byName": "a"
+                    },
+                    "valid": false
+                },
+                {
+                    "description": "an integer is invalid for the nested reference",
+                    "data": {
+                        "nested": 1
+                    },
+                    "valid": false
+                }
+            ]
+        },
+        {
+            "description": "identifiers beneath a keyword that is only known to later drafts",
+            "compatibility": "6",
+            "schema": {
+                "properties": {
+                    "byUri": {
+                        "$ref": "http://example.com/item.json"
+                    },
+                    "byName": {
+                        "$ref": "#name"
+                    },
+                    "nested": {
+                        "$ref": "#/$defs/item/properties/id"
+                    }
+                },
+                "$defs": {
+                    "item": {
+                        "$id": "http://example.com/item.json",
+                        "type": "object",
+                        "properties": {
+                            "id": {
+                                "$ref": "id.json"
+                            }
+                        }
+                    },
+                    "name": {
+                        "$id": "#name",
+                        "type": "integer"
+                    },
+                    "id": {
+                        "$id": "http://example.com/id.json",
+                        "type": "string"
+                    }
+                }
+            },
+            "tests": [
+                {
+                    "description": "values with the types of the schemas are valid",
+                    "data": {
+                        "byUri": {
+                            "id": "a"
+                        },
+                        "byName": 1,
+                        "nested": "a"
+                    },
+                    "valid": true
+                },
+                {
+                    "description": "a string is invalid for the URI",
+                    "data": {
+                        "byUri": "a"
+                    },
+                    "valid": false
+                },
+                {
+                    "description": "a string is invalid for the plain name",
+                    "data": {
+                        "byName": "a"
+                    },
+                    "valid": false
+                },
+                {
+                    "description": "an integer is invalid for the nested reference",
+                    "data": {
+                        "nested": 1
+                    },
+                    "valid": false
+                }
+            ]
+        }
+    ]
+}

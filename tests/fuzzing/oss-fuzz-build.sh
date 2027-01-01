@@ -59,6 +59,16 @@ cp format_fuzzer.dict "${OUT}/format_fuzzer.dict"
 	/src/valijson/thirdparty/jsoncpp/src/lib_json/json_writer.cpp \
 	-o "${OUT}/adapter_fuzzer"
 
+# shellcheck disable=SC2086
+"$CXX" $CXXFLAGS "$LIB_FUZZING_ENGINE" \
+    -DVALIJSON_USE_EXCEPTIONS=1 \
+	-I/src/valijson/thirdparty/rapidjson/include \
+	-I/src/valijson/include \
+	reference_fuzzer.cpp -o "${OUT}/reference_fuzzer"
+
+cp json_schema.dict "${OUT}/fuzzer.dict"
+cp json_schema.dict "${OUT}/simdjson_fuzzer.dict"
+
 mkdir seed_corpus
 
 find "${SRC}/valijson/thirdparty/JSON-Schema-Test-Suite/validation/tests" -name "*.json" | while read file; do

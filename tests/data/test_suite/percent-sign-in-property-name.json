@@ -1,0 +1,111 @@
+{
+    "tests": [
+        {
+            "description": "$id beneath a property name with a percent sign",
+            "compatibility": "6",
+            "schema": {
+                "properties": {
+                    "%d": {
+                        "$id": "#foo",
+                        "type": "string"
+                    },
+                    "bar": {
+                        "$ref": "#foo"
+                    }
+                }
+            },
+            "tests": [
+                {
+                    "description": "a string is valid",
+                    "data": {
+                        "bar": "a"
+                    },
+                    "valid": true
+                },
+                {
+                    "description": "an integer is invalid",
+                    "data": {
+                        "bar": 1
+                    },
+                    "valid": false
+                }
+            ]
+        },
+        {
+            "description": "$id beneath a property name that looks percent-encoded",
+            "compatibility": "6",
+            "schema": {
+                "allOf": [
+                    {
+                        "$ref": "#foo"
+                    }
+                ],
+                "definitions": {
+                    "A": {
+                        "type": "integer"
+                    },
+                    "%41": {
+                        "$id": "#foo",
+                        "type": "string"
+                    }
+                }
+            },
+            "tests": [
+                {
+                    "description": "a string is valid",
+                    "data": "a",
+                    "valid": true
+                },
+                {
+                    "description": "an integer is invalid",
+                    "data": 1,
+                    "valid": false
+                }
+            ]
+        },
+        {
+            "description": "percent-encoded reference that looks like the name of another property",
+            "compatibility": "4",
+            "schema": {
+                "properties": {
+                    "%41": {
+                        "type": "string"
+                    },
+                    "A": {
+                        "type": "integer"
+                    },
+                    "bar": {
+                        "$ref": "#/properties/%41"
+                    },
+                    "baz": {
+                        "$ref": "#/properties/%2541"
+                    }
+                }
+            },
+            "tests": [
+                {
+                    "description": "each reference is validated against the property it refers to",
+                    "data": {
+                        "bar": 1,
+                        "baz": "a"
+                    },
+                    "valid": true
+                },
+                {
+                    "description": "the first reference does not accept a string",
+                    "data": {
+                        "bar": "a"
+                    },
+                    "valid": false
+                },
+                {
+                    "description": "the second reference does not accept an integer",
+                    "data": {
+                        "baz": 1
+                    },
+                    "valid": false
+                }
+            ]
+        }
+    ]
+}

@@ -1,0 +1,68 @@
+{
+    "tests": [
+        {
+            "description": "several properties that refer to references which refer to each other in an embedded schema",
+            "compatibility": "=3",
+            "schema": {
+                "properties": {
+                    "foo": {
+                        "id": "http://example.com/embedded",
+                        "properties": {
+                            "a": {
+                                "$ref": "#/definitions/b"
+                            },
+                            "b": {
+                                "$ref": "#/definitions/b"
+                            }
+                        },
+                        "definitions": {
+                            "b": {
+                                "$ref": "#/definitions/c"
+                            },
+                            "c": {
+                                "$ref": "#/definitions/b"
+                            }
+                        }
+                    }
+                },
+                "definitions": {
+                    "b": {
+                        "type": "string",
+                        "required": true
+                    }
+                }
+            },
+            "tests": [
+                {
+                    "description": "strings are valid",
+                    "data": {
+                        "foo": {
+                            "a": "x",
+                            "b": "y"
+                        }
+                    },
+                    "valid": true
+                },
+                {
+                    "description": "an integer is invalid",
+                    "data": {
+                        "foo": {
+                            "a": "x",
+                            "b": 1
+                        }
+                    },
+                    "valid": false
+                },
+                {
+                    "description": "the second property is required",
+                    "data": {
+                        "foo": {
+                            "a": "x"
+                        }
+                    },
+                    "valid": false
+                }
+            ]
+        }
+    ]
+}

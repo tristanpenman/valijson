@@ -15,6 +15,7 @@
 #include <set>
 #include <sstream>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include <gtest/gtest.h>
@@ -226,8 +227,15 @@ constexpr const char *kTestSuiteFiles[] = {
 
 const std::vector<const char *> kLocalTestFiles = {
     "draft6-draft7-features.json",
+    "embedded-schema-root.json",
     "id-anchor-base-uri.json",
+    "percent-sign-in-property-name.json",
+    "ref-to-ref-via-id.json",
+    "required-property-through-references.json",
+    "schema-aware-id-lookup.json",
+    "schemas-in-other-locations.json",
     "integer-multiple-of.json",
+    "relative-id.json",
 };
 
 //
@@ -291,22 +299,6 @@ constexpr KnownFailure kKnownFailures[] = {
     // A-labels are only checked against the syntax of RFC 1123, and are not
     // decoded to check them against the rules of IDNA2008
     { 7, "format-hostname.json", "validation of A-label (punycode) host names", nullptr },
-
-    // Plain-name fragments are not resolved in remote documents
-    { 3, "anchor-legacy.json", "anchor within remote ref (id)", nullptr },
-    { 4, "anchor-legacy.json", "anchor within remote ref (id)", nullptr },
-    { 6, "anchor-legacy.json", "anchor within remote ref", nullptr },
-    { 7, "anchor-legacy.json", "anchor within remote ref", nullptr },
-
-    // Identifiers in non-schema locations are treated as schema identifiers
-    { 4, "optional/non-schemas.json", "$id inside an enum is not a real identifier (id/definitions)", nullptr },
-    { 4, "optional/non-schemas.json", "anchor inside an enum is not a real identifier (id)", nullptr },
-    { 6, "optional/non-schemas.json", "$id inside an enum is not a real identifier ($id/definitions)", nullptr },
-    { 7, "optional/non-schemas.json", "$id inside an enum is not a real identifier ($id/definitions)", nullptr },
-    { 6, "optional/non-schemas.json", "$id inside an unknown keyword is not a real identifier", nullptr },
-    { 7, "optional/non-schemas.json", "$id inside an unknown keyword is not a real identifier", nullptr },
-    { 6, "optional/non-schemas.json", "anchor inside an enum is not a real identifier ($id)", nullptr },
-    { 7, "optional/non-schemas.json", "anchor inside an enum is not a real identifier ($id)", nullptr },
 
     // Regular expressions are evaluated by std::regex, which does not
     // implement ECMA 262 with Unicode semantics
@@ -963,12 +955,12 @@ class TestValidator : public testing::TestWithParam<TestSuiteFile>
 
         const typename AdapterType::Object object = testCase.getObject();
 
-        Schema schema;
+        Schema parsedSchema;
         SchemaParser parser(dialect.parserVersion);
 #if VALIJSON_USE_EXCEPTIONS
         try {
 #endif
-            parser.populateSchema(object.find("schema")->second, schema,
+            parser.populateSchema(object.find("schema")->second, parsedSchema,
                                   fetchDocument, freeDocument);
 #if VALIJSON_USE_EXCEPTIONS
         } catch (const std::exception &e) {
@@ -985,6 +977,9 @@ class TestValidator : public testing::TestWithParam<TestSuiteFile>
             return;
         }
 #endif
+
+        // Constraints must not refer to the schema that they were moved from
+        const Schema schema(std::move(parsedSchema));
 
         const AdapterType tests = object.find("tests")->second;
         Validator validator(tests.hasStrictTypes() ? Validator::kStrongTypes

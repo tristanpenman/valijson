@@ -6026,7 +6026,10 @@ public:
 #include <algorithm>
 #include <functional>
 #include <iostream>
+#include <map>
+#include <memory>
 #include <optional>
+#include <string>
 #include <utility>
 #include <vector>
 
@@ -6168,8 +6171,10 @@ public:
 #if VALIJSON_USE_EXCEPTIONS
         try {
 #endif
-            resolveThenPopulateSchema(schema, node, node, schema, std::optional<std::string>(), "", fetchDoc, nullptr,
-                    nullptr, docCache, schemaRegistry, followedReferences);
+            const DocumentRoot<AdapterType> rootNode = createDocumentRoot(node, "", std::nullopt);
+            docCache.documents.emplace(rootNode.uri, rootNode);
+            resolveThenPopulateSchema(schema, rootNode, node, schema,
+                    std::nullopt, "", fetchDoc, nullptr, nullptr, docCache, schemaRegistry, followedReferences);
 #if VALIJSON_USE_EXCEPTIONS
         } catch (...) {
             freeDocumentCache<AdapterType>(docCache, freeDoc);
@@ -6187,18 +6192,103 @@ private:
 
     ConstraintBuilders constraintBuilders;
 
+    /**
+     * @brief  Node that JSON Pointers can be relative to, which is either the
+     *         root of a document, or a schema with its own URI
+     */
+    template<typename AdapterType>
+    struct Resource
+    {
+        AdapterType node;
+
+        /// Resolution scope of the node, which does not take into account the
+        /// identifier of the node itself
+        std::optional<std::string> scope;
+
+        /// JSON Pointer to the node, from the root of the document
+        std::string path;
+
+        /// Resource that contains this one, unless it is the root of a document
+        std::shared_ptr<const Resource> parent;
+    };
+
+    /**
+     * @brief  Location in a document, from which JSON References are resolved
+     */
+    template<typename AdapterType>
+    struct DocumentRoot
+    {
+        /// URI that the document was fetched from, which is empty for the
+        /// document that is passed to populateSchema()
+        std::string uri;
+
+        /// Root of the document, which is searched for identifiers
+        std::shared_ptr<const Resource<AdapterType>> document;
+
+        /// Closest node with its own URI that contains the current schema, or
+        /// the root of the document. JSON References without a URI, such as
+        /// '#/definitions/foo', are relative to this node.
+        std::shared_ptr<const Resource<AdapterType>> resource;
+    };
+
+    /**
+     * @brief  Node that a JSON Reference refers to
+     */
+    template<typename AdapterType>
+    struct ReferenceTarget
+    {
+        DocumentRoot<AdapterType> rootNode;
+        AdapterType node;
+
+        /// Resolution scope of the node, which does not take into account the
+        /// identifier of the node itself
+        std::optional<std::string> scope;
+
+        /// JSON Pointer to the node, from the root of the document
+        std::string path;
+    };
+
     template<typename AdapterType>
     struct DocumentCache
     {
         typedef typename adapters::AdapterTraits<AdapterType>::DocumentType DocumentType;
 
-        typedef std::map<std::string, const DocumentType*> Type;
+        /// Schemas, by their identifiers
+        typedef std::map<std::string, ReferenceTarget<AdapterType>> Targets;
+
+        /// Fetched documents by their URI, and what is known about the
+        /// documents, so that they do not have to be searched repeatedly
+        struct Type : std::map<std::string, const DocumentType*>
+        {
+            /// Documents that have been used so far, by their URI
+            std::map<std::string, DocumentRoot<AdapterType>> documents;
+
+            /// Identifiers in each document that has been searched, for each
+            /// IdentifierSearch
+            std::map<std::string, Targets> identifiers[2];
+
+            /// Identifiers in the document that was last searched with a scope
+            /// other than its own, with the URI of the document and the scope,
+            /// for each IdentifierSearch
+            std::optional<std::pair<std::string, std::string>> scopedDocument[2];
+            Targets scopedIdentifiers[2];
+
+            /// Schemas with identifiers that have been populated so far, in any
+            /// document
+            Targets populated;
+
+            /// Results of resolving JSON Pointers
+            Targets jsonPointers;
+
+            /// Nodes that the subschemas have been created for. Only used for
+            /// Draft 3, where a node can require the property it is used for.
+            std::map<const Subschema *, AdapterType> nodes;
+        };
     };
 
-    /// JSON References that have been followed while resolving a chain of
-    /// JSON References, each with the resolution scope it was found in
-    typedef std::vector<std::pair<std::optional<std::string>, std::string>>
-        FollowedReferences;
+    /// Keys of the nodes that have been visited while resolving a chain of
+    /// JSON References
+    typedef std::vector<std::string> FollowedReferences;
 
     /**
      * @brief  Free memory used by fetched documents
@@ -6210,10 +6300,20 @@ private:
      * @param  freeDoc   optional custom free function
      */
     template<typename AdapterType>
-    void freeDocumentCache(const typename DocumentCache<AdapterType>::Type
+    void freeDocumentCache(typename DocumentCache<AdapterType>::Type
             &docCache, typename FunctionPtrs<AdapterType>::FreeDoc freeDoc)
     {
         typedef typename DocumentCache<AdapterType>::Type DocCacheType;
+
+        // These refer to nodes in the documents
+        docCache.documents.clear();
+        for (size_t i = 0; i < 2; ++i) {
+            docCache.identifiers[i].clear();
+            docCache.scopedIdentifiers[i].clear();
+        }
+        docCache.populated.clear();
+        docCache.jsonPointers.clear();
+        docCache.nodes.clear();
 
         for (const typename DocCacheType::value_type &v : docCache) {
             freeDoc(v.second);
@@ -6426,99 +6526,652 @@ private:
         return internal::uri::resolveRelativeUri(*currentScope, id);
     }
 
+    /**
+     * @brief  Return the identifier of a node, if it has one
+     */
     template<typename AdapterType>
-    bool findSchemaById(
-            const AdapterType &node,
-            const std::optional<std::string> &currentScope,
-            const std::string &targetUri,
-            const std::string &nodePath,
-            std::string &foundPath,
-            std::optional<std::string> &foundScope) const
+    std::optional<std::string> findId(const AdapterType &node) const
     {
-        std::optional<std::string> updatedScope = currentScope;
-
         if (node.isObject()) {
             const typename AdapterType::Object object = node.asObject();
             const typename AdapterType::Object::const_iterator itr =
                     object.find(idKeyword());
             if (itr != object.end() && itr->second.maybeString()) {
-                updatedScope = resolveId(currentScope, itr->second.asString());
-                if (updatedScope && *updatedScope == targetUri) {
-                    foundPath = nodePath;
-                    foundScope = currentScope;
-                    return true;
-                }
-            }
-
-            for (const typename AdapterType::ObjectMember member : object) {
-                const std::string childPath =
-                        nodePath + "/" + escapeJsonPointerToken(member.first);
-                if (findSchemaById(member.second, updatedScope, targetUri,
-                            childPath, foundPath, foundScope)) {
-                    return true;
-                }
-            }
-        } else if (node.maybeArray()) {
-            size_t index = 0;
-            for (const AdapterType item : node.asArray()) {
-                const std::string childPath = nodePath + "/" +
-                        std::to_string(index++);
-                if (findSchemaById(item, updatedScope, targetUri, childPath,
-                            foundPath, foundScope)) {
-                    return true;
-                }
+                return itr->second.asString();
             }
         }
 
-        return false;
+        return std::nullopt;
     }
 
-    template<typename AdapterType>
-    bool findScopeForPath(
-            const AdapterType &node,
+    /**
+     * @brief  Return the base URI for a schema with an identifier
+     *
+     * An identifier that is only a fragment, such as '#foo', gives a name to a
+     * schema, but does not change the base URI.
+     *
+     * @param  currentScope  resolution scope of the schema
+     * @param  id            identifier of the schema
+     */
+    std::optional<std::string> resolveBaseUri(
             const std::optional<std::string> &currentScope,
-            const std::string &targetPath,
-            const std::string &nodePath,
-            std::optional<std::string> &foundScope) const
+            const std::string &id) const
     {
-        if (nodePath == targetPath) {
-            foundScope = currentScope;
-            return true;
+        if (id.empty() || id[0] == '#') {
+            return currentScope;
         }
 
-        std::optional<std::string> updatedScope = currentScope;
+        const std::optional<std::string> uri = resolveId(currentScope, id);
+        return uri->substr(0, uri->find('#'));
+    }
+
+    /**
+     * @brief  Remove an empty fragment, as in 'http://example.com/schema#'
+     */
+    static std::string removeEmptyFragment(const std::string &uri)
+    {
+        return !uri.empty() && uri.back() == '#' ? uri.substr(0, uri.size() - 1) : uri;
+    }
+
+    /**
+     * @brief  Kind of location within a schema document
+     *
+     * Only identifiers that appear in schema locations are taken into account
+     * when resolving references. Identifiers that appear elsewhere, such as in
+     * the value of an 'enum' or 'const' keyword, or beneath an unknown keyword,
+     * are not schema identifiers.
+     */
+    enum class SchemaLocation
+    {
+        kSchema,      ///< A schema
+        kSchemaArray, ///< An array of schemas
+        kSchemaMap,   ///< An object whose member values are schemas
+        kOther        ///< Not a schema location
+    };
+
+    /**
+     * @brief  Where to search for identifiers
+     */
+    enum IdentifierSearch
+    {
+        /// Only in locations that contain schemas
+        kSchemaLocations = 0,
+
+        /// Also next to a '$ref' and beneath unknown keywords. Schemas are often
+        /// placed there, such as in '$defs' before Draft 2019-09, or in the
+        /// 'definitions' of a document with a '$ref' at its root.
+        kAllLocations = 1
+    };
+
+    /**
+     * @brief  Determine whether the value of a keyword is only data, so that it
+     *         never contains schemas
+     */
+    static bool isDataKeyword(const std::string &keyword)
+    {
+        return keyword == "const" || keyword == "default" ||
+               keyword == "enum" || keyword == "examples";
+    }
+
+    /**
+     * @brief  Determine the kind of location for the value of a keyword that
+     *         appears in a schema
+     *
+     * @param  keyword  name of the keyword
+     * @param  value    value of the keyword
+     *
+     * @return location kind for the keyword value
+     */
+    template <typename AdapterType>
+    SchemaLocation keywordLocation(const std::string &keyword,
+                                   const AdapterType &value) const
+    {
+        if (keyword == "additionalItems" || keyword == "additionalProperties" ||
+            keyword == "contains" || keyword == "not") {
+            return SchemaLocation::kSchema;
+        }
+
+        if (keyword == "allOf" || keyword == "anyOf" || keyword == "oneOf") {
+            return SchemaLocation::kSchemaArray;
+        }
+
+        if (keyword == "definitions" || keyword == "dependencies" ||
+            keyword == "patternProperties" || keyword == "properties") {
+            return SchemaLocation::kSchemaMap;
+        }
+
+        if (keyword == "items") {
+            return value.isArray() ? SchemaLocation::kSchemaArray
+                                   : SchemaLocation::kSchema;
+        }
+
+        if (isDraft6OrLater() && keyword == "propertyNames") {
+            return SchemaLocation::kSchema;
+        }
+
+        if (m_version == kDraft7) {
+            if (keyword == "if" || keyword == "then" || keyword == "else") {
+                return SchemaLocation::kSchema;
+            }
+        } else if (m_version == kDraft3) {
+            if (keyword == "extends" || keyword == "type") {
+                return value.isArray() ? SchemaLocation::kSchemaArray
+                                       : SchemaLocation::kSchema;
+            }
+        }
+
+        return SchemaLocation::kOther;
+    }
+
+    /**
+     * @brief  Determine the kind of location for a member of an object or an
+     *         item in an array
+     *
+     * @param  parentLocation  location kind of the containing object or array
+     * @param  key             name of the object member, ignored for arrays
+     * @param  value           value of the object member or array item
+     * @param  parentHasRef    whether the containing object has a '$ref'
+     *                         property, in which case its other properties are
+     *                         ignored
+     *
+     * @return location kind for the member or item
+     */
+    template <typename AdapterType>
+    SchemaLocation
+    childLocation(SchemaLocation parentLocation, const std::string &key,
+                  const AdapterType &value, bool parentHasRef) const
+    {
+        switch (parentLocation) {
+        case SchemaLocation::kSchema:
+            return parentHasRef ? SchemaLocation::kOther
+                                : keywordLocation(key, value);
+        case SchemaLocation::kSchemaArray:
+        case SchemaLocation::kSchemaMap:
+            return SchemaLocation::kSchema;
+        case SchemaLocation::kOther:
+            break;
+        }
+
+        return SchemaLocation::kOther;
+    }
+
+    /**
+     * @brief  Determine whether a node is a schema object containing a '$ref'
+     *         property
+     */
+    template <typename AdapterType>
+    static bool hasJsonReference(const AdapterType &node)
+    {
+        return node.isObject() &&
+               node.asObject().find("$ref") != node.asObject().end();
+    }
+
+    /**
+     * @brief  Return the location of the root of a document
+     *
+     * @param  node   Root node of the document
+     * @param  uri    URI that the document was fetched from, if any
+     * @param  scope  Resolution scope of the document
+     */
+    template<typename AdapterType>
+    static DocumentRoot<AdapterType> createDocumentRoot(
+            const AdapterType &node,
+            const std::string &uri,
+            const std::optional<std::string> &scope)
+    {
+        const auto document = std::make_shared<const Resource<AdapterType>>(
+                Resource<AdapterType>{node, scope, "", nullptr});
+        return DocumentRoot<AdapterType>{uri, document, document};
+    }
+
+    /**
+     * @brief  Return the location of the schemas within a schema, which differs
+     *         from its own location if the schema has its own URI
+     *
+     * @param  rootNode  Location of the schema
+     * @param  node      Node of the schema
+     * @param  scope     Resolution scope of the schema
+     * @param  nodePath  JSON Pointer to the schema, from the root of the document
+     * @param  baseUri   Base URI for the schemas within the schema
+     */
+    template<typename AdapterType>
+    static DocumentRoot<AdapterType> enterSchema(
+            const DocumentRoot<AdapterType> &rootNode,
+            const AdapterType &node,
+            const std::optional<std::string> &scope,
+            const std::string &nodePath,
+            const std::optional<std::string> &baseUri)
+    {
+        if (baseUri == scope || nodePath == rootNode.resource->path) {
+            return rootNode;
+        }
+
+        return DocumentRoot<AdapterType>{rootNode.uri, rootNode.document,
+                std::make_shared<const Resource<AdapterType>>(
+                        Resource<AdapterType>{node, scope, nodePath, rootNode.resource})};
+    }
+
+    /**
+     * @brief  Find all schemas with identifiers
+     *
+     * Unless all locations are searched, the identifier of a schema containing
+     * a '$ref' property is ignored, as are all of its other properties. If an
+     * identifier is used more than once, it refers to the first schema.
+     *
+     * @param  rootNode  Location of the node
+     * @param  node      Node to search
+     * @param  scope     Resolution scope of the node
+     * @param  nodePath  JSON Pointer to the node
+     * @param  targets   Collection that the schemas are added to
+     * @param  search    Where to search for identifiers
+     * @param  location  Location kind of the node
+     */
+    template<typename AdapterType>
+    void findIdentifiers(
+            const DocumentRoot<AdapterType> &rootNode,
+            const AdapterType &node,
+            const std::optional<std::string> &scope,
+            const std::string &nodePath,
+            typename DocumentCache<AdapterType>::Targets &targets,
+            const IdentifierSearch search,
+            SchemaLocation location = SchemaLocation::kSchema) const
+    {
+        const bool searchAll = search == kAllLocations;
+        if (location == SchemaLocation::kOther && !searchAll) {
+            return;
+        }
 
         if (node.isObject()) {
-            const typename AdapterType::Object object = node.asObject();
-            const typename AdapterType::Object::const_iterator itr =
-                    object.find(idKeyword());
-            if (itr != object.end() && itr->second.maybeString()) {
-                updatedScope = resolveId(currentScope, itr->second.asString());
+            const bool hasRef = !searchAll && location == SchemaLocation::kSchema && hasJsonReference(node);
+            const bool canHaveId = location == SchemaLocation::kSchema ||
+                    (searchAll && location == SchemaLocation::kOther);
+            const std::optional<std::string> id = canHaveId && !hasRef ? findId(node) : std::nullopt;
+            std::optional<std::string> updatedScope = scope;
+            std::optional<DocumentRoot<AdapterType>> updatedRootNode;
+            if (id) {
+                targets.emplace(removeEmptyFragment(*resolveId(scope, *id)),
+                        ReferenceTarget<AdapterType>{rootNode, node, scope, nodePath});
+                updatedScope = resolveBaseUri(scope, *id);
+                updatedRootNode.emplace(enterSchema(rootNode, node, scope, nodePath, updatedScope));
             }
 
-            for (const typename AdapterType::ObjectMember member : object) {
-                const std::string childPath =
-                        nodePath + "/" + escapeJsonPointerToken(member.first);
-                if (findScopeForPath(member.second, updatedScope, targetPath,
-                            childPath, foundScope)) {
-                    return true;
+            for (const typename AdapterType::ObjectMember member : node.asObject()) {
+                const SchemaLocation memberLocation =
+                        childLocation(location, member.first, member.second, hasRef);
+                const bool isData = location != SchemaLocation::kSchemaMap && isDataKeyword(member.first);
+                if (memberLocation != SchemaLocation::kOther || (searchAll && !isData)) {
+                    findIdentifiers(updatedRootNode ? *updatedRootNode : rootNode,
+                            member.second, updatedScope,
+                            nodePath + "/" + escapeJsonPointerToken(member.first),
+                            targets, search, memberLocation);
                 }
             }
-        } else {
-            if (node.maybeArray()) {
+        } else if ((searchAll || location == SchemaLocation::kSchemaArray) && node.maybeArray()) {
+            const SchemaLocation itemLocation = location == SchemaLocation::kSchemaArray
+                    ? SchemaLocation::kSchema : SchemaLocation::kOther;
+            size_t index = 0;
+            for (const AdapterType item : node.asArray()) {
+                findIdentifiers(rootNode, item, scope,
+                        nodePath + "/" + std::to_string(index++), targets, search, itemLocation);
+            }
+        }
+    }
+
+    /**
+     * @brief  Return the schemas with identifiers in a document, which is only
+     *         searched once
+     */
+    template<typename AdapterType>
+    const typename DocumentCache<AdapterType>::Targets & getIdentifiers(
+            const DocumentRoot<AdapterType> &rootNode,
+            const IdentifierSearch search,
+            typename DocumentCache<AdapterType>::Type &docCache) const
+    {
+        typedef typename DocumentCache<AdapterType>::Targets Targets;
+
+        const auto inserted = docCache.identifiers[search].emplace(rootNode.uri, Targets());
+        if (inserted.second) {
+            findIdentifiers(DocumentRoot<AdapterType>{rootNode.uri, rootNode.document, rootNode.document},
+                    rootNode.document->node, rootNode.document->scope, "", inserted.first->second, search);
+        }
+
+        return inserted.first->second;
+    }
+
+    /**
+     * @brief  Find the schema with a given identifier, in the document that a
+     *         JSON Reference is resolved from
+     *
+     * If there is no base URI for the document, and its root has no identifier,
+     * then it is unspecified what relative identifiers are relative to. If the
+     * schema cannot be found otherwise, they are taken to be relative to the
+     * scope of the reference.
+     *
+     * @return schema with the identifier, or null if there is none
+     */
+    template<typename AdapterType>
+    const ReferenceTarget<AdapterType> * findSchemaById(
+            const DocumentRoot<AdapterType> &rootNode,
+            const std::optional<std::string> &currentScope,
+            const std::string &targetUri,
+            const IdentifierSearch search,
+            typename DocumentCache<AdapterType>::Type &docCache) const
+    {
+        typedef typename DocumentCache<AdapterType>::Targets Targets;
+
+        const Resource<AdapterType> &document = *rootNode.document;
+        const Targets &identifiers = getIdentifiers(rootNode, search, docCache);
+        const typename Targets::const_iterator itr = identifiers.find(targetUri);
+        if (itr != identifiers.end()) {
+            return &itr->second;
+        }
+
+        if (document.scope || !currentScope || findId(document.node)) {
+            return nullptr;
+        }
+
+        const auto scopedDocument = std::make_pair(rootNode.uri, *currentScope);
+        if (docCache.scopedDocument[search] != scopedDocument) {
+            docCache.scopedIdentifiers[search].clear();
+            findIdentifiers(DocumentRoot<AdapterType>{rootNode.uri, rootNode.document, rootNode.document},
+                    document.node, currentScope, "", docCache.scopedIdentifiers[search], search);
+            docCache.scopedDocument[search] = scopedDocument;
+        }
+
+        const typename Targets::const_iterator scopedItr =
+                docCache.scopedIdentifiers[search].find(targetUri);
+        return scopedItr != docCache.scopedIdentifiers[search].end() ? &scopedItr->second : nullptr;
+    }
+
+    /**
+     * @brief  Find the node that a JSON Pointer refers to
+     *
+     * The scope and path of the node are updated for each reference token, so
+     * that they do not depend on how the node is referred to. For example, the
+     * tokens may be percent-encoded.
+     *
+     * @param  rootNode     Location of the resource that the JSON Pointer is
+     *                      relative to
+     * @param  jsonPointer  JSON Pointer, as a URI fragment
+     */
+    template<typename AdapterType>
+    ReferenceTarget<AdapterType> followJsonPointer(
+            const DocumentRoot<AdapterType> &rootNode,
+            const std::string &jsonPointer) const
+    {
+        std::optional<DocumentRoot<AdapterType>> currentRoot(rootNode);
+        std::optional<AdapterType> node(rootNode.resource->node);
+        std::optional<std::string> scope = rootNode.resource->scope;
+        std::string path = rootNode.resource->path;
+        SchemaLocation location = SchemaLocation::kSchema;
+
+        size_t tokenBegin = 0;
+        while (tokenBegin < jsonPointer.size()) {
+            const bool hasRef = location == SchemaLocation::kSchema && hasJsonReference(*node);
+            // A JSON Pointer may also lead through a schema that is next to a
+            // '$ref' or beneath an unknown keyword, whose identifier applies to
+            // the schemas within it
+            const std::optional<std::string> id =
+                    location == SchemaLocation::kSchema || location == SchemaLocation::kOther
+                            ? findId(*node) : std::nullopt;
+            if (id) {
+                const std::optional<std::string> baseUri = resolveBaseUri(scope, *id);
+                const DocumentRoot<AdapterType> updatedRoot =
+                        enterSchema(*currentRoot, *node, scope, path, baseUri);
+                currentRoot.emplace(updatedRoot);
+                scope = baseUri;
+            }
+
+            const size_t tokenEnd = std::min(
+                    jsonPointer.find('/', tokenBegin + 1), jsonPointer.size());
+            const std::string token = jsonPointer.substr(tokenBegin, tokenEnd - tokenBegin);
+            const AdapterType child =
+                    internal::json_pointer::resolveJsonPointerStrict(*node, token);
+            const std::string name = internal::json_pointer::extractReferenceToken(
+                    token.begin() + 1, token.end());
+            if (node->isArray()) {
+                path += "/" + removeLeadingZeros(name);
+                location = location == SchemaLocation::kSchemaArray
+                        ? SchemaLocation::kSchema : SchemaLocation::kOther;
+            } else {
+                location = childLocation(location, name, child, hasRef);
+                path += "/" + escapeJsonPointerToken(name);
+            }
+            node.emplace(child);
+            tokenBegin = tokenEnd;
+        }
+
+        return ReferenceTarget<AdapterType>{*currentRoot, *node, scope, path};
+    }
+
+    /**
+     * @brief  Remove leading zeros from an array index, which are accepted by
+     *         resolveJsonPointerStrict()
+     */
+    static std::string removeLeadingZeros(const std::string &index)
+    {
+        const size_t pos = index.find_first_not_of('0');
+        return pos == std::string::npos && !index.empty() ? "0" : index.substr(std::min(pos, index.size()));
+    }
+
+    /**
+     * @brief  Determine whether a JSON Pointer refers to an existing node
+     *
+     * @param  node         Node that the JSON Pointer is relative to
+     * @param  jsonPointer  JSON Pointer, as a URI fragment
+     */
+    template<typename AdapterType>
+    static bool jsonPointerExists(const AdapterType &node, const std::string &jsonPointer)
+    {
+        std::optional<AdapterType> current(node);
+        size_t tokenBegin = 0;
+        while (tokenBegin < jsonPointer.size()) {
+            const size_t tokenEnd = std::min(
+                    jsonPointer.find('/', tokenBegin + 1), jsonPointer.size());
+            const std::string token = jsonPointer.substr(tokenBegin + 1, tokenEnd - tokenBegin - 1);
+            const std::string name = internal::json_pointer::extractReferenceToken(
+                    token.begin(), token.end());
+            std::optional<AdapterType> child;
+            if (current->isArray()) {
+                const std::string itemIndex = removeLeadingZeros(name);
                 size_t index = 0;
-                for (const AdapterType item : node.asArray()) {
-                    const std::string childPath = nodePath + "/" +
-                            std::to_string(index++);
-                    if (findScopeForPath(item, updatedScope, targetPath,
-                                childPath, foundScope)) {
-                        return true;
+                for (const AdapterType item : current->asArray()) {
+                    if (std::to_string(index++) == itemIndex) {
+                        child.emplace(item);
+                        break;
+                    }
+                }
+            } else if (current->maybeObject()) {
+                const typename AdapterType::Object object = current->asObject();
+                const typename AdapterType::Object::const_iterator itr = object.find(name);
+                if (itr != object.end()) {
+                    child.emplace(itr->second);
+                }
+            }
+            if (!child) {
+                return false;
+            }
+            current.emplace(*child);
+            tokenBegin = tokenEnd;
+        }
+
+        return true;
+    }
+
+    /**
+     * @brief  Find the node that a JSON Pointer in a JSON Reference refers to
+     *
+     * Many schemas use identifiers without taking into account that JSON
+     * Pointers are then relative to the schema with the identifier. If there is
+     * no such node, or if it has already been visited, so that the reference
+     * would never lead to a schema, the JSON Pointer is taken to be relative to
+     * the closest resource around it for which that is not the case.
+     *
+     * @param  rootNode     Location of the resource that the JSON Pointer is
+     *                      relative to
+     * @param  jsonPointer  JSON Pointer, as a URI fragment
+     * @param  visitedKeys  Keys of the nodes that have already been visited
+     * @param  docCache     Cache of resolved and fetched remote documents
+     */
+    template<typename AdapterType>
+    ReferenceTarget<AdapterType> findJsonPointerTarget(
+            const DocumentRoot<AdapterType> &rootNode,
+            const std::string &jsonPointer,
+            const std::vector<std::string> &visitedKeys,
+            typename DocumentCache<AdapterType>::Type &docCache) const
+    {
+        if (jsonPointer.empty() || jsonPointer[0] != '/') {
+            return followJsonPointer(rootNode, jsonPointer);
+        }
+
+        const auto isVisited = [&](const ReferenceTarget<AdapterType> &target) {
+            return std::find(visitedKeys.begin(), visitedKeys.end(),
+                    createRegistryKey(target.rootNode, target.path)) != visitedKeys.end();
+        };
+
+        const std::string cacheKey =
+                createRegistryKey(rootNode, rootNode.resource->path) + "#" + jsonPointer;
+        const auto cachedItr = docCache.jsonPointers.find(cacheKey);
+        if (cachedItr != docCache.jsonPointers.end() && !isVisited(cachedItr->second)) {
+            return cachedItr->second;
+        }
+
+        std::optional<ReferenceTarget<AdapterType>> visitedTarget;
+        for (auto resource = rootNode.resource; resource; resource = resource->parent) {
+            if (!jsonPointerExists(resource->node, jsonPointer)) {
+                continue;
+            }
+
+            const ReferenceTarget<AdapterType> target = followJsonPointer(
+                    DocumentRoot<AdapterType>{rootNode.uri, rootNode.document, resource}, jsonPointer);
+            if (!isVisited(target)) {
+                if (!visitedTarget) {
+                    docCache.jsonPointers.emplace(cacheKey, target);
+                }
+                return target;
+            }
+            if (!visitedTarget) {
+                visitedTarget.emplace(target);
+            }
+        }
+
+        return visitedTarget ? *visitedTarget : followJsonPointer(rootNode, jsonPointer);
+    }
+
+    /**
+     * @brief  Find the node that a JSON Reference refers to, fetching the
+     *         document that contains it if necessary
+     *
+     * @param  rootNode      Location of the reference
+     * @param  currentScope  Resolution scope of the reference
+     * @param  jsonRef       JSON Reference
+     * @param  visitedKeys   Keys of the nodes that have already been visited
+     * @param  fetchDoc      Function to fetch remote JSON documents (optional)
+     * @param  docCache      Cache of resolved and fetched remote documents
+     */
+    template<typename AdapterType>
+    ReferenceTarget<AdapterType> findReferenceTarget(
+            const DocumentRoot<AdapterType> &rootNode,
+            const std::optional<std::string> &currentScope,
+            const std::string &jsonRef,
+            const std::vector<std::string> &visitedKeys,
+            const typename FunctionPtrs<AdapterType>::FetchDoc fetchDoc,
+            typename DocumentCache<AdapterType>::Type &docCache)
+    {
+        // An absolute URI in the reference takes precedence, otherwise it is
+        // relative to the current resolution scope
+        const std::optional<std::string> uri = resolveDocumentUri(currentScope,
+                internal::json_reference::getJsonReferenceUri(jsonRef));
+
+        // The fragment is either a JSON Pointer, or the plain name of a schema
+        const std::string fragment = sanitiseJsonPointer(
+                internal::json_reference::getJsonReferencePointer(jsonRef));
+        const bool isPlainName = !fragment.empty() && fragment[0] != '/';
+
+        // Schemas are identified by the current document, or by a document that
+        // has been used before
+        const auto findById = [&](const std::string &id) -> const ReferenceTarget<AdapterType> * {
+            for (const IdentifierSearch search : {kSchemaLocations, kAllLocations}) {
+                const ReferenceTarget<AdapterType> *target =
+                        findSchemaById(rootNode, currentScope, id, search, docCache);
+                if (target) {
+                    return target;
+                }
+
+                const auto populatedItr = docCache.populated.find(id);
+                if (populatedItr != docCache.populated.end()) {
+                    return &populatedItr->second;
+                }
+
+                for (const auto &document : docCache.documents) {
+                    const auto &identifiers = getIdentifiers(document.second, search, docCache);
+                    const auto itr = identifiers.find(id);
+                    if (itr != identifiers.end()) {
+                        return &itr->second;
                     }
                 }
             }
+            return nullptr;
+        };
+
+        if (isPlainName) {
+            const ReferenceTarget<AdapterType> *target = findById(uri.value_or("") + "#" + fragment);
+            if (target) {
+                return *target;
+            }
         }
 
-        return false;
+        if (!uri || uri == currentScope) {
+            return findJsonPointerTarget(rootNode, fragment, visitedKeys, docCache);
+        }
+
+        const ReferenceTarget<AdapterType> *target = findById(*uri);
+        if (target) {
+            if (fragment.empty()) {
+                return *target;
+            }
+            const std::optional<std::string> id = findId(target->node);
+            return findJsonPointerTarget(
+                    enterSchema(target->rootNode, target->node, target->scope, target->path,
+                            id ? resolveBaseUri(target->scope, *id) : target->scope),
+                    fragment, visitedKeys, docCache);
+        }
+
+        const typename DocumentCache<AdapterType>::DocumentType *newDoc =
+                fetchDocument<AdapterType>(*uri, fetchDoc, docCache);
+        const DocumentRoot<AdapterType> newRootNode =
+                createDocumentRoot(AdapterType(*newDoc), *uri, uri);
+        docCache.documents.emplace(*uri, newRootNode);
+        if (isPlainName) {
+            const std::string id = *uri + "#" + fragment;
+            const ReferenceTarget<AdapterType> *namedTarget =
+                    findSchemaById(newRootNode, uri, id, kSchemaLocations, docCache);
+            if (!namedTarget) {
+                namedTarget = findSchemaById(newRootNode, uri, id, kAllLocations, docCache);
+            }
+            if (!namedTarget) {
+                throwRuntimeError("Cannot resolve reference \"" + id + "\".");
+            }
+            return *namedTarget;
+        }
+
+        return findJsonPointerTarget(newRootNode, fragment, visitedKeys, docCache);
+    }
+
+    /**
+     * @brief  Return the key for a node in the schema registry
+     *
+     * The key does not depend on how the node is referred to, unless the same
+     * document is fetched from different URIs.
+     *
+     * @param  rootNode  Document that contains the node
+     * @param  nodePath  JSON Pointer to the node, from the root of the document
+     */
+    template<typename AdapterType>
+    static std::string createRegistryKey(
+            const DocumentRoot<AdapterType> &rootNode, const std::string &nodePath)
+    {
+        return rootNode.uri + "#" + nodePath;
     }
 
     /**
@@ -6603,7 +7256,7 @@ private:
     template<typename AdapterType>
     const Subschema * makeOrReuseSchema(
         Schema &rootSchema,
-        const AdapterType &rootNode,
+        const DocumentRoot<AdapterType> &rootNode,
         const AdapterType &node,
         const std::optional<std::string> currentScope,
         const std::string &nodePath,
@@ -6621,7 +7274,7 @@ private:
 
             // Construct a key that we can use to search the schema registry for
             // a schema corresponding to the current node
-            const std::string schemaRegistryKey = currentScope ? (*currentScope + nodePath) : nodePath;
+            const std::string schemaRegistryKey = createRegistryKey(rootNode, nodePath);
 
             // Retrieve an existing schema from the registry if possible
             const Subschema *registeredPtr = querySchemaRegistry(schemaRegistry, schemaRegistryKey);
@@ -6634,6 +7287,9 @@ private:
             updateSchemaRegistry(schemaRegistry, newRegistryKeys, subschema);
             if (!registeredPtr) {
                 schemaRegistry.emplace(schemaRegistryKey, subschema);
+                if (m_version == kDraft3) {
+                    docCache.nodes.emplace(subschema, node);
+                }
             }
 
             // Schema registry did not contain a preexisting schema corresponding
@@ -6643,143 +7299,49 @@ private:
                 populateSchema(rootSchema, rootNode, node, *subschema,
                         currentScope, nodePath, fetchDoc, parentSubschema,
                         ownName, docCache, schemaRegistry);
+            } else if (m_version == kDraft3 && parentSubschema && ownName) {
+                addRequiredConstraintForSelf(rootSchema, node, *parentSubschema, *ownName);
             }
 
             return subschema;
         }
 
-        // Returns a document URI if the reference points somewhere
-        // other than the current document
-        const std::optional<std::string> documentUri = internal::json_reference::getJsonReferenceUri(jsonRef);
-
-        // Extract JSON Pointer from JSON Reference, with any trailing
-        // slashes removed so that keys in the schema registry end
-        // consistently
-        const std::string actualJsonPointer = sanitiseJsonPointer(
-                internal::json_reference::getJsonReferencePointer(jsonRef));
-
-        // Determine the actual document URI based on the resolution
-        // scope. An absolute document URI will take precedence when
-        // present, otherwise we need to resolve the URI relative to
-        // the current resolution scope
-        const std::optional<std::string> actualDocumentUri = resolveDocumentUri(currentScope, documentUri);
-
-        // Construct a key to search the schema registry for an existing schema
-        const std::string queryKey = actualDocumentUri ? (*actualDocumentUri + actualJsonPointer) : actualJsonPointer;
-
-        if (!actualJsonPointer.empty() && actualJsonPointer[0] != '/') {
-            const std::string idRef = actualDocumentUri ?
-                    (*actualDocumentUri + "#" + actualJsonPointer) :
-                    ("#" + actualJsonPointer);
-            std::string registeredPath;
-            std::optional<std::string> registeredScope;
-            if (findSchemaById(rootNode, currentScope, idRef,
-                        "", registeredPath, registeredScope)) {
-                const AdapterType registeredRoot =
-                        internal::json_pointer::resolveJsonPointerStrict(
-                                rootNode, registeredPath);
-
-                const Subschema *registeredPtr = querySchemaRegistry(schemaRegistry, idRef);
-                if (registeredPtr) {
-                    updateSchemaRegistry(schemaRegistry, newRegistryKeys, registeredPtr);
-                    return registeredPtr;
-                }
-
-                const Subschema *subschema = rootSchema.createSubschema();
-                newRegistryKeys.push_back(idRef);
-                updateSchemaRegistry(schemaRegistry, newRegistryKeys, subschema);
-
-                populateSchema(rootSchema, registeredRoot, registeredRoot,
-                        *subschema, registeredScope, "", fetchDoc,
-                        parentSubschema, ownName, docCache, schemaRegistry);
-
-                return subschema;
-            }
-        }
+        std::vector<std::string> visitedKeys = newRegistryKeys;
+        visitedKeys.push_back(createRegistryKey(rootNode, nodePath));
+        const ReferenceTarget<AdapterType> target = findReferenceTarget(rootNode,
+                currentScope, jsonRef, visitedKeys, fetchDoc, docCache);
 
         // Check for the second termination condition (found a $ref node that
-        // already has an entry in the schema registry)
-        const Subschema *registeredPtr = querySchemaRegistry(schemaRegistry, queryKey);
+        // already has an entry in the schema registry). In Draft 3, the node at
+        // the end of the chain can also determine whether the property with the
+        // reference is required.
+        const std::string targetKey = createRegistryKey(target.rootNode, target.path);
+        const Subschema *registeredPtr = querySchemaRegistry(schemaRegistry, targetKey);
         if (registeredPtr) {
+            if (m_version == kDraft3 && parentSubschema && ownName) {
+                const auto nodeItr = docCache.nodes.find(registeredPtr);
+                if (nodeItr != docCache.nodes.end()) {
+                    addRequiredConstraintForSelf(rootSchema, nodeItr->second, *parentSubschema, *ownName);
+                }
+            }
             updateSchemaRegistry(schemaRegistry, newRegistryKeys, registeredPtr);
             return registeredPtr;
         }
 
         // A chain of JSON References, whether within the current document or
-        // across remote documents, that leads back to a reference that has
-        // already been followed would never reach a concrete schema
+        // across remote documents, that leads back to a node that has already
+        // been visited would never reach a concrete schema
         if (std::find(newRegistryKeys.begin(), newRegistryKeys.end(),
-                      queryKey) != newRegistryKeys.end()) {
+                      targetKey) != newRegistryKeys.end()) {
             throwRuntimeError("found cycle while resolving JSON reference");
         }
 
-        if (actualDocumentUri && (!currentScope || *actualDocumentUri != *currentScope)) {
-            std::string registeredPath;
-            std::optional<std::string> registeredScope;
-            if (findSchemaById(rootNode, currentScope, *actualDocumentUri,
-                        "", registeredPath, registeredScope)) {
-                const AdapterType registeredRoot =
-                        internal::json_pointer::resolveJsonPointerStrict(
-                                rootNode, registeredPath);
-                const AdapterType referencedAdapter = actualJsonPointer.empty()
-                        ? registeredRoot
-                        : internal::json_pointer::resolveJsonPointerStrict(
-                                registeredRoot, actualJsonPointer);
+        newRegistryKeys.push_back(targetKey);
 
-                std::optional<std::string> referencedScope = registeredScope;
-                if (!actualJsonPointer.empty()) {
-                    findScopeForPath(registeredRoot, registeredScope,
-                            actualJsonPointer, "", referencedScope);
-                }
-
-                const Subschema *subschema = rootSchema.createSubschema();
-                newRegistryKeys.push_back(queryKey);
-                updateSchemaRegistry(schemaRegistry, newRegistryKeys, subschema);
-
-                populateSchema(rootSchema, registeredRoot, referencedAdapter,
-                        *subschema, referencedScope, actualJsonPointer,
-                        fetchDoc, parentSubschema, ownName, docCache,
-                        schemaRegistry);
-
-                return subschema;
-            }
-
-            const typename FunctionPtrs<AdapterType>::DocumentType *newDoc =
-                    fetchDocument<AdapterType>(*actualDocumentUri, fetchDoc, docCache);
-
-            const AdapterType newRootNode(*newDoc);
-
-            // Find where we need to be in the document
-            const AdapterType &referencedAdapter =
-                    internal::json_pointer::resolveJsonPointerStrict(newRootNode,
-                            actualJsonPointer);
-
-            newRegistryKeys.push_back(queryKey);
-
-            // Populate the schema, starting from the referenced node, with
-            // nested JSON References resolved relative to the new root node
-            return makeOrReuseSchema(rootSchema, newRootNode, referencedAdapter,
-                    actualDocumentUri, actualJsonPointer, fetchDoc, parentSubschema,
-                    ownName, docCache, schemaRegistry, newRegistryKeys);
-
-        }
-
-        // JSON References in nested schema will be resolved relative to the
-        // current document
-        const AdapterType &referencedAdapter =
-                internal::json_pointer::resolveJsonPointerStrict(
-                        rootNode, actualJsonPointer);
-
-        newRegistryKeys.push_back(queryKey);
-
-        std::optional<std::string> referencedScope = currentScope;
-        findScopeForPath(rootNode, currentScope, actualJsonPointer, "",
-                referencedScope);
-
-        // Populate the schema, starting from the referenced node, with
-        // nested JSON References resolved relative to the new root node
-        return makeOrReuseSchema(rootSchema, rootNode, referencedAdapter,
-                referencedScope, actualJsonPointer, fetchDoc, parentSubschema,
+        // Populate the schema, starting from the referenced node, with nested
+        // JSON References resolved relative to the document that contains it
+        return makeOrReuseSchema(rootSchema, target.rootNode, target.node,
+                target.scope, target.path, fetchDoc, parentSubschema,
                 ownName, docCache, schemaRegistry, newRegistryKeys);
     }
 
@@ -6814,7 +7376,7 @@ private:
     template<typename AdapterType>
     const Subschema * makeOrReuseSchema(
         Schema &rootSchema,
-        const AdapterType &rootNode,
+        const DocumentRoot<AdapterType> &rootNode,
         const AdapterType &node,
         const std::optional<std::string> currentScope,
         const std::string &nodePath,
@@ -6842,7 +7404,7 @@ private:
      * @param  rootSchema       The Schema instance, and root subschema, through
      *                          which other subschemas can be created and
      *                          modified
-     * @param  rootNode         Reference to the node from which JSON References
+     * @param  parentRootNode   Reference to the node from which JSON References
      *                          will be resolved when they refer to the current
      *                          document
      * @param  node             Reference to node to parse
@@ -6860,7 +7422,7 @@ private:
     template<typename AdapterType>
     void populateSchema(
         Schema &rootSchema,
-        const AdapterType &rootNode,
+        const DocumentRoot<AdapterType> &parentRootNode,
         const AdapterType &node,
         const Subschema &subschema,
         const std::optional<std::string>& currentScope,
@@ -6901,20 +7463,26 @@ private:
         typename AdapterType::Object::const_iterator itr(object.end());
 
         // Check for schema identifier attribute and update current scope.
-        std::optional<std::string> updatedScope;
-        bool foundId = false;
-        if ((itr = object.find(idKeyword())) != object.end() && itr->second.maybeString()) {
-            foundId = true;
-            const std::string id = itr->second.asString();
-            rootSchema.setSubschemaId(&subschema, itr->second.asString());
-            updatedScope = resolveId(currentScope, id);
-        } else {
-            updatedScope = currentScope;
+        std::optional<std::string> updatedScope = currentScope;
+        std::optional<DocumentRoot<AdapterType>> updatedRootNode;
+        const std::optional<std::string> id = findId(node);
+
+        // The root is a part of the Schema object, which can be moved, so that
+        // pointers to it would become invalid. References to it are resolved to
+        // a separate subschema instead.
+        if (&subschema != rootSchema.root()) {
+            schemaRegistry.emplace(createRegistryKey(parentRootNode, nodePath), &subschema);
         }
 
-        if (foundId && updatedScope) {
-            schemaRegistry.emplace(*updatedScope, &subschema);
+        if (id) {
+            rootSchema.setSubschemaId(&subschema, *id);
+            docCache.populated.emplace(removeEmptyFragment(*resolveId(currentScope, *id)),
+                    ReferenceTarget<AdapterType>{parentRootNode, node, currentScope, nodePath});
+
+            updatedScope = resolveBaseUri(currentScope, *id);
+            updatedRootNode.emplace(enterSchema(parentRootNode, node, currentScope, nodePath, updatedScope));
         }
+        const DocumentRoot<AdapterType> &rootNode = updatedRootNode ? *updatedRootNode : parentRootNode;
 
         // Add the type constraint first to be the first one to check because other constraints may rely on it
         if ((itr = object.find("type")) != object.end()) {
@@ -7224,11 +7792,7 @@ private:
         if ((itr = object.find("required")) != object.end()) {
             if (m_version == kDraft3) {
                 if (parentSubschema && ownName) {
-                    std::optional<constraints::RequiredConstraint> constraint =
-                            makeRequiredConstraintForSelf(itr->second, *ownName);
-                    if (constraint) {
-                        rootSchema.addConstraintToSubschema(*constraint, parentSubschema);
-                    }
+                    addRequiredConstraintForSelf(rootSchema, node, *parentSubschema, *ownName);
                 } else {
                     throwRuntimeError("'required' constraint not valid here");
                 }
@@ -7301,7 +7865,7 @@ private:
     template<typename AdapterType>
     void resolveThenPopulateSchema(
         Schema &rootSchema,
-        const AdapterType &rootNode,
+        const DocumentRoot<AdapterType> &rootNode,
         const AdapterType &node,
         const Subschema &subschema,
         const std::optional<std::string> currentScope,
@@ -7320,96 +7884,54 @@ private:
             return;
         }
 
-        // A chain of JSON References that leads back to a reference that has
-        // already been followed would never reach a concrete schema
-        auto followedReference = std::make_pair(currentScope, jsonRef);
+        std::vector<std::string> visitedKeys = followedReferences;
+        visitedKeys.push_back(createRegistryKey(rootNode, nodePath));
+        const ReferenceTarget<AdapterType> target = findReferenceTarget(rootNode,
+                currentScope, jsonRef, visitedKeys, fetchDoc, docCache);
+
+        // A chain of JSON References that leads back to a node that has already
+        // been visited would never reach a concrete schema
+        const std::string targetKey = createRegistryKey(target.rootNode, target.path);
         if (std::find(followedReferences.begin(), followedReferences.end(),
-                      followedReference) != followedReferences.end()) {
+                      targetKey) != followedReferences.end()) {
             throwRuntimeError("found cycle while resolving JSON reference \"" +
                               jsonRef + "\"");
         }
-        followedReferences.push_back(std::move(followedReference));
+        followedReferences.push_back(targetKey);
 
-        // Returns a document URI if the reference points somewhere
-        // other than the current document
-        const std::optional<std::string> documentUri = internal::json_reference::getJsonReferenceUri(jsonRef);
+        resolveThenPopulateSchema(rootSchema, target.rootNode, target.node,
+                subschema, target.scope, target.path, fetchDoc,
+                parentSchema, ownName, docCache, schemaRegistry,
+                followedReferences);
+    }
 
-        // Extract JSON Pointer from JSON Reference
-        const std::string actualJsonPointer = sanitiseJsonPointer(
-                internal::json_reference::getJsonReferencePointer(jsonRef));
-
-        const std::optional<std::string> actualDocumentUri =
-                resolveDocumentUri(currentScope, documentUri);
-
-        if (!actualJsonPointer.empty() && actualJsonPointer[0] != '/') {
-            const std::string idRef = actualDocumentUri ?
-                    (*actualDocumentUri + "#" + actualJsonPointer) :
-                    ("#" + actualJsonPointer);
-            std::string registeredPath;
-            std::optional<std::string> registeredScope;
-            if (findSchemaById(rootNode, currentScope, idRef,
-                        "", registeredPath, registeredScope)) {
-                const AdapterType registeredRoot =
-                        internal::json_pointer::resolveJsonPointerStrict(
-                                rootNode, registeredPath);
-
-                resolveThenPopulateSchema(rootSchema, registeredRoot,
-                        registeredRoot, subschema, registeredScope,
-                        "", fetchDoc, parentSchema, ownName,
-                        docCache, schemaRegistry, followedReferences);
-                return;
-            }
+    /**
+     * @brief  Require a property, if its Draft 3 schema has 'required': true
+     *
+     * @param  rootSchema       Schema that contains the subschema
+     * @param  node             Node of the property's schema
+     * @param  parentSubschema  Subschema that contains the property
+     * @param  ownName          Name of the property
+     */
+    template<typename AdapterType>
+    void addRequiredConstraintForSelf(
+            Schema &rootSchema,
+            const AdapterType &node,
+            const Subschema &parentSubschema,
+            const std::string &ownName)
+    {
+        if (!node.isObject()) {
+            return;
         }
 
-        if (actualDocumentUri && (!currentScope || *actualDocumentUri != *currentScope)) {
-            std::string registeredPath;
-            std::optional<std::string> registeredScope;
-            if (findSchemaById(rootNode, currentScope, *actualDocumentUri,
-                        "", registeredPath, registeredScope)) {
-                const AdapterType registeredRoot =
-                        internal::json_pointer::resolveJsonPointerStrict(
-                                rootNode, registeredPath);
-                const AdapterType referencedAdapter = actualJsonPointer.empty()
-                        ? registeredRoot
-                        : internal::json_pointer::resolveJsonPointerStrict(
-                                registeredRoot, actualJsonPointer);
-
-                resolveThenPopulateSchema(rootSchema, registeredRoot,
-                        referencedAdapter, subschema, registeredScope,
-                        actualJsonPointer, fetchDoc,
-                        parentSchema, ownName, docCache, schemaRegistry,
-                        followedReferences);
-                return;
+        const typename AdapterType::Object object = node.asObject();
+        const typename AdapterType::Object::const_iterator itr = object.find("required");
+        if (itr != object.end()) {
+            const std::optional<constraints::RequiredConstraint> constraint =
+                    makeRequiredConstraintForSelf(itr->second, ownName);
+            if (constraint) {
+                rootSchema.addConstraintToSubschema(*constraint, &parentSubschema);
             }
-
-            // Resolve reference against remote document
-            const typename DocumentCache<AdapterType>::DocumentType *newDoc =
-                    fetchDocument<AdapterType>(*actualDocumentUri, fetchDoc, docCache);
-
-            const AdapterType newRootNode(*newDoc);
-
-            const AdapterType &referencedAdapter =
-                internal::json_pointer::resolveJsonPointerStrict(newRootNode, actualJsonPointer);
-
-            resolveThenPopulateSchema(rootSchema, newRootNode, referencedAdapter,
-                    subschema, actualDocumentUri, actualJsonPointer, fetchDoc,
-                    parentSchema, ownName, docCache, schemaRegistry,
-                    followedReferences);
-
-        } else if (!actualJsonPointer.empty()) {
-            const AdapterType &referencedAdapter =
-                    internal::json_pointer::resolveJsonPointerStrict(rootNode, actualJsonPointer);
-
-            std::optional<std::string> referencedScope = currentScope;
-            findScopeForPath(rootNode, currentScope, actualJsonPointer, "",
-                    referencedScope);
-
-            resolveThenPopulateSchema(rootSchema, rootNode, referencedAdapter,
-                    subschema, referencedScope, actualJsonPointer, fetchDoc,
-                    parentSchema, ownName, docCache, schemaRegistry,
-                    followedReferences);
-        } else {
-            throwRuntimeError("Cannot resolve reference \"" + jsonRef + "\".");
         }
     }
 
@@ -7434,7 +7956,7 @@ private:
     template<typename AdapterType>
     constraints::AllOfConstraint makeAllOfConstraint(
         Schema &rootSchema,
-        const AdapterType &rootNode,
+        const DocumentRoot<AdapterType> &rootNode,
         const AdapterType &node,
         const std::optional<std::string> currentScope,
         const std::string &nodePath,
@@ -7475,7 +7997,7 @@ private:
     template<typename AdapterType>
     constraints::AllOfConstraint makeExtendsConstraint(
         Schema &rootSchema,
-        const AdapterType &rootNode,
+        const DocumentRoot<AdapterType> &rootNode,
         const AdapterType &node,
         const std::optional<std::string> currentScope,
         const std::string &nodePath,
@@ -7535,7 +8057,7 @@ private:
     template<typename AdapterType>
     constraints::AnyOfConstraint makeAnyOfConstraint(
         Schema &rootSchema,
-        const AdapterType &rootNode,
+        const DocumentRoot<AdapterType> &rootNode,
         const AdapterType &node,
         const std::optional<std::string> currentScope,
         const std::string &nodePath,
@@ -7598,7 +8120,7 @@ private:
     template<typename AdapterType>
     constraints::ConditionalConstraint makeConditionalConstraint(
         Schema &rootSchema,
-        const AdapterType &rootNode,
+        const DocumentRoot<AdapterType> &rootNode,
         const AdapterType &ifNode,
         const AdapterType *thenNode,
         const AdapterType *elseNode,
@@ -7675,7 +8197,7 @@ private:
     template<typename AdapterType>
     constraints::ContainsConstraint makeContainsConstraint(
         Schema &rootSchema,
-        const AdapterType &rootNode,
+        const DocumentRoot<AdapterType> &rootNode,
         const AdapterType &contains,
         const std::optional<std::string> currentScope,
         const std::string &containsPath,
@@ -7743,7 +8265,7 @@ private:
     template<typename AdapterType>
     constraints::DependenciesConstraint makeDependenciesConstraint(
         Schema &rootSchema,
-        const AdapterType &rootNode,
+        const DocumentRoot<AdapterType> &rootNode,
         const AdapterType &node,
         const std::optional<std::string> currentScope,
         const std::string &nodePath,
@@ -7896,7 +8418,7 @@ private:
     template<typename AdapterType>
     constraints::LinearItemsConstraint makeLinearItemsConstraint(
         Schema &rootSchema,
-        const AdapterType &rootNode,
+        const DocumentRoot<AdapterType> &rootNode,
         const AdapterType *items,
         const AdapterType *additionalItems,
         const std::optional<std::string> currentScope,
@@ -7993,7 +8515,7 @@ private:
     template<typename AdapterType>
     constraints::SingularItemsConstraint makeSingularItemsConstraint(
         Schema &rootSchema,
-        const AdapterType &rootNode,
+        const DocumentRoot<AdapterType> &rootNode,
         const AdapterType &items,
         const std::optional<std::string> currentScope,
         const std::string &itemsPath,
@@ -8348,7 +8870,7 @@ private:
     template<typename AdapterType>
     constraints::NotConstraint makeNotConstraint(
         Schema &rootSchema,
-        const AdapterType &rootNode,
+        const DocumentRoot<AdapterType> &rootNode,
         const AdapterType &node,
         const std::optional<std::string> currentScope,
         const std::string &nodePath,
@@ -8388,7 +8910,7 @@ private:
     template<typename AdapterType>
     constraints::OneOfConstraint makeOneOfConstraint(
         Schema &rootSchema,
-        const AdapterType &rootNode,
+        const DocumentRoot<AdapterType> &rootNode,
         const AdapterType &node,
         const std::optional<std::string> currentScope,
         const std::string &nodePath,
@@ -8468,7 +8990,7 @@ private:
     template<typename AdapterType>
     constraints::PropertiesConstraint makePropertiesConstraint(
         Schema &rootSchema,
-        const AdapterType &rootNode,
+        const DocumentRoot<AdapterType> &rootNode,
         const AdapterType *properties,
         const AdapterType *patternProperties,
         const AdapterType *additionalProperties,
@@ -8489,7 +9011,7 @@ private:
         if (properties) {
             for (const Member m : properties->getObject()) {
                 const std::string &property = m.first;
-                const std::string childPath = propertiesPath + "/" + property;
+                const std::string childPath = propertiesPath + "/" + escapeJsonPointerToken(property);
                 const Subschema *subschema = makeOrReuseSchema<AdapterType>(
                         rootSchema, rootNode, m.second, currentScope, childPath,
                         fetchDoc, parentSubschema, &property, docCache,
@@ -8502,7 +9024,7 @@ private:
         if (patternProperties) {
             for (const Member m : patternProperties->getObject()) {
                 const std::string &pattern = m.first;
-                const std::string childPath = patternPropertiesPath + "/" + pattern;
+                const std::string childPath = patternPropertiesPath + "/" + escapeJsonPointerToken(pattern);
                 const Subschema *subschema = makeOrReuseSchema<AdapterType>(
                         rootSchema, rootNode, m.second, currentScope, childPath,
                         fetchDoc, parentSubschema, &pattern, docCache,
@@ -8551,7 +9073,7 @@ private:
     template<typename AdapterType>
     constraints::PropertyNamesConstraint makePropertyNamesConstraint(
         Schema &rootSchema,
-        const AdapterType &rootNode,
+        const DocumentRoot<AdapterType> &rootNode,
         const AdapterType &currentNode,
         const std::optional<std::string> currentScope,
         const std::string &nodePath,
@@ -8644,7 +9166,7 @@ private:
     template<typename AdapterType>
     constraints::TypeConstraint makeTypeConstraint(
         Schema &rootSchema,
-        const AdapterType &rootNode,
+        const DocumentRoot<AdapterType> &rootNode,
         const AdapterType &node,
         const std::optional<std::string> currentScope,
         const std::string &nodePath,

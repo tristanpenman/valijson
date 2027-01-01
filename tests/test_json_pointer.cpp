@@ -350,6 +350,19 @@ TEST_F(TestJsonPointer, CircularReferences)
     EXPECT_THROW(parser.populateSchema(schemaAdapter, schema), std::runtime_error);
 }
 
+TEST_F(TestJsonPointer, CircularReferencesThroughIdentifiers)
+{
+    // Load schema document
+    rapidjson::Document schemaDocument;
+    ASSERT_TRUE( loadDocument(TEST_DATA_DIR "/schemas/circular_reference_through_id.schema.json", schemaDocument) );
+    RapidJsonAdapter schemaAdapter(schemaDocument);
+
+    // Attempt to parse schema
+    Schema schema;
+    SchemaParser parser;
+    EXPECT_THROW(parser.populateSchema(schemaAdapter, schema), std::runtime_error);
+}
+
 #if VALIJSON_USE_EXCEPTIONS
 namespace {
 
@@ -398,6 +411,19 @@ TEST_F(TestJsonPointer, CircularReferencesFromRootReference)
         R"({"$ref": "http://a.example/a.json"})",
         // Cycle across remote documents, reached from a subschema
         R"({"properties": {"foo": {"$ref": "http://a.example/a.json"}}})",
+        // Cycle within a document with a relative $id that contains a directory,
+        // reached from the root
+        R"({
+            "$id": "a/root.json",
+            "$ref": "#/foo",
+            "foo": {"$ref": "#/foo"}
+        })",
+        // The same cycle, reached from a subschema
+        R"({
+            "$id": "a/root.json",
+            "allOf": [{"$ref": "#/foo"}],
+            "foo": {"$ref": "#/foo"}
+        })",
     };
 
     for (const char *json : schemas) {
@@ -414,6 +440,22 @@ TEST_F(TestJsonPointer, CircularReferencesFromRootReference)
                      std::runtime_error)
             << json;
     }
+}
+
+TEST_F(TestJsonPointer, PlainNameNotFoundInFetchedDocument)
+{
+    // The document can be fetched, but none of its schemas have that name
+    rapidjson::Document schemaDocument;
+    schemaDocument.Parse(R"({"properties": {"foo": {"$ref": "http://a.example/a.json#foo"}}})");
+    ASSERT_FALSE(schemaDocument.HasParseError());
+    RapidJsonAdapter schemaAdapter(schemaDocument);
+
+    Schema schema;
+    SchemaParser parser(SchemaParser::kDraft7);
+    EXPECT_THROW(parser.populateSchema(schemaAdapter, schema,
+                                       fetchCircularReferenceDocument,
+                                       freeCircularReferenceDocument),
+                 std::runtime_error);
 }
 #endif
 
