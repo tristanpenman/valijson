@@ -19,11 +19,11 @@ The road to full draft 2020-12 support.
 
 ## References
 
+* ~~remote reference cache improvements~~
 * `$ref` as applicator with siblings
 * schema registry and canonical URI handling
 * `$anchor` support
 * compound schema documents
-* remote reference cache improvements
 * dialect switching for embedded/referenced schemas
 
 ## Annotation-aware keywords
