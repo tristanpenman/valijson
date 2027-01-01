@@ -255,6 +255,14 @@ struct KnownFailure
     const char *adapter = nullptr;
 };
 
+// Apple Clang 21 with libc++ passes these regex cases that fail with other
+// standard-library implementations.
+#if defined(__APPLE__) && defined(__apple_build_version__) && \
+    defined(_LIBCPP_VERSION) && defined(__clang_major__) && \
+    __clang_major__ == 21
+#define VALIJSON_TEST_REGEX_CASES_PASS_ON_APPLE_CLANG_21 1
+#endif
+
 // clang-format off
 constexpr KnownFailure kKnownFailures[] = {
     // Draft 3 keywords and formats that are not supported. Only the tests of
@@ -310,8 +318,10 @@ constexpr KnownFailure kKnownFailures[] = {
     { 3, "optional/ecmascript-regex.json", "ECMA 262 \\s matches whitespace", "latin-1 non-breaking-space matches" },
     { 3, "optional/ecmascript-regex.json", "ECMA 262 \\s matches whitespace", "paragraph separator matches (line terminator)" },
     { 3, "optional/ecmascript-regex.json", "ECMA 262 \\s matches whitespace", "zero-width whitespace matches" },
+#ifndef VALIJSON_TEST_REGEX_CASES_PASS_ON_APPLE_CLANG_21
     { 3, "optional/ecmascript-regex.json", "ECMA 262 regex escapes control codes with \\c and lower letter", "matches" },
     { 3, "optional/ecmascript-regex.json", "ECMA 262 regex escapes control codes with \\c and upper letter", "matches" },
+#endif
     { 4, "optional/ecmascript-regex.json", "ECMA 262 \\D matches everything but ascii digits", "NKO DIGIT ZERO (as \\u escape) matches" },
     { 4, "optional/ecmascript-regex.json", "ECMA 262 \\D matches everything but ascii digits", "NKO DIGIT ZERO matches (unlike e.g. Python)" },
     { 4, "optional/ecmascript-regex.json", "ECMA 262 \\S matches everything but whitespace", "Non-whitespace matches" },
@@ -320,8 +330,10 @@ constexpr KnownFailure kKnownFailures[] = {
     { 4, "optional/ecmascript-regex.json", "ECMA 262 \\s matches whitespace", "latin-1 non-breaking-space matches" },
     { 4, "optional/ecmascript-regex.json", "ECMA 262 \\s matches whitespace", "paragraph separator matches (line terminator)" },
     { 4, "optional/ecmascript-regex.json", "ECMA 262 \\s matches whitespace", "zero-width whitespace matches" },
+#ifndef VALIJSON_TEST_REGEX_CASES_PASS_ON_APPLE_CLANG_21
     { 4, "optional/ecmascript-regex.json", "ECMA 262 regex escapes control codes with \\c and lower letter", "matches" },
     { 4, "optional/ecmascript-regex.json", "ECMA 262 regex escapes control codes with \\c and upper letter", "matches" },
+#endif
     { 6, "optional/ecmascript-regex.json", "ECMA 262 \\D matches everything but ascii digits", "NKO DIGIT ZERO (as \\u escape) matches" },
     { 7, "optional/ecmascript-regex.json", "ECMA 262 \\D matches everything but ascii digits", "NKO DIGIT ZERO (as \\u escape) matches" },
     { 6, "optional/ecmascript-regex.json", "ECMA 262 \\D matches everything but ascii digits", "NKO DIGIT ZERO matches (unlike e.g. Python)" },
@@ -338,14 +350,20 @@ constexpr KnownFailure kKnownFailures[] = {
     { 7, "optional/ecmascript-regex.json", "ECMA 262 \\s matches whitespace", "paragraph separator matches (line terminator)" },
     { 6, "optional/ecmascript-regex.json", "ECMA 262 \\s matches whitespace", "zero-width whitespace matches" },
     { 7, "optional/ecmascript-regex.json", "ECMA 262 \\s matches whitespace", "zero-width whitespace matches" },
+#ifndef VALIJSON_TEST_REGEX_CASES_PASS_ON_APPLE_CLANG_21
     { 6, "optional/ecmascript-regex.json", "ECMA 262 regex escapes control codes with \\c and lower letter", "matches" },
     { 7, "optional/ecmascript-regex.json", "ECMA 262 regex escapes control codes with \\c and lower letter", "matches" },
     { 6, "optional/ecmascript-regex.json", "ECMA 262 regex escapes control codes with \\c and upper letter", "matches" },
     { 7, "optional/ecmascript-regex.json", "ECMA 262 regex escapes control codes with \\c and upper letter", "matches" },
+#endif
+#ifndef VALIJSON_TEST_REGEX_CASES_PASS_ON_APPLE_CLANG_21
     { 3, "optional/format-regex.json", "\\a is not an ECMA 262 control escape", nullptr },
+#endif
     { 3, "optional/format-regex.json", "ECMA 262 lookbehind is valid, including variable width", nullptr },
     { 3, "optional/format-regex.json", "ECMA 262 named groups and backreferences are valid", nullptr },
+#ifndef VALIJSON_TEST_REGEX_CASES_PASS_ON_APPLE_CLANG_21
     { 7, "optional/format-regex.json", "\\a is not an ECMA 262 control escape", nullptr },
+#endif
     { 7, "optional/format-regex.json", "ECMA 262 lookbehind is valid, including variable width", nullptr },
     { 7, "optional/format-regex.json", "ECMA 262 named groups and backreferences are valid", nullptr },
     { 3, "optional/non-bmp-regex.json", "Proper UTF-16 surrogate pair handling: pattern", "matches empty" },
