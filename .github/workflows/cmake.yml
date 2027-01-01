@@ -99,3 +99,37 @@ jobs:
     - name: Test
       working-directory: ${{github.workspace}}/build
       run: ./test_suite
+
+  build-macos:
+    name: Build (Apple Clang 21)
+    runs-on: macos-26
+    env:
+      CC: clang
+      CXX: clang++
+
+    steps:
+    - uses: actions/checkout@v3
+      with:
+        submodules: 'recursive'
+
+    - name: Select Xcode 26.6
+      run: sudo xcode-select --switch /Applications/Xcode_26.6.app/Contents/Developer
+
+    - name: Install dependencies
+      run: brew install boost poco qt curlpp
+
+    - name: Configure CMake
+      run: cmake -B ${{github.workspace}}/build -DCMAKE_BUILD_TYPE=${{env.BUILD_TYPE}} -Dvalijson_BUILD_TESTS=ON -Dvalijson_BUILD_EXAMPLES=ON -Dvalijson_REQUIRE_ALL_ADAPTER_TESTS=ON -DCMAKE_PREFIX_PATH="$(brew --prefix);$(brew --prefix qt)"
+
+    - name: Build
+      run: cmake --build ${{github.workspace}}/build --config ${{env.BUILD_TYPE}} --parallel
+
+    - name: Configure Inspector
+      run: cmake -S ${{github.workspace}}/inspector -B ${{github.workspace}}/inspector/build -DCMAKE_BUILD_TYPE=${{env.BUILD_TYPE}} -DCMAKE_PREFIX_PATH="$(brew --prefix);$(brew --prefix qt)"
+
+    - name: Build Inspector
+      run: cmake --build ${{github.workspace}}/inspector/build --config ${{env.BUILD_TYPE}} --parallel
+
+    - name: Test
+      working-directory: ${{github.workspace}}/build
+      run: ./test_suite
