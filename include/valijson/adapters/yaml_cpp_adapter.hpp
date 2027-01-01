@@ -25,11 +25,13 @@
 
 #pragma once
 
+#include <algorithm>
 #include <charconv>
 #include <cstdint>
 #include <limits>
 #include <optional>
 #include <string>
+#include <vector>
 #include <yaml-cpp/yaml.h>
 
 #include <utility>
@@ -394,6 +396,25 @@ class YamlCppValue
         return false;
     }
 
+    /**
+     * @brief   Report the expanded cost of reading this value.
+     *
+     * YAML aliases share the anchored node, so reading a value can
+     * expand it far beyond the size of the document, and resolving a
+     * scalar parses its whole text every time it is read. Walk the
+     * node graph without resolving any scalar, charging for every
+     * expanded node and for the length of every scalar, and reject
+     * maps whose keys are not scalars, which cannot be presented as
+     * strings. The walk stops as soon as the budget is exceeded, so
+     * its own cost is bounded by the budget as well.
+     */
+    bool checkFingerprintBudget(size_t budget, size_t &used) const
+    {
+        used = 0;
+        std::vector<YAML::Node> seenLongScalars;
+        return accumulateExpandedCost(m_value, 0, budget, used, seenLongScalars);
+    }
+
     static bool hasStrictTypes()
     {
         return true;
@@ -461,6 +482,95 @@ class YamlCppValue
         double doubleValue = 0;
     };
 
+    static bool accumulateExpandedCost(const YAML::Node &node,
+            unsigned int depth, size_t budget, size_t &used,
+            std::vector<YAML::Node> &seenLongScalars)
+    {
+        // Charge per expanded node. Scalar text is charged below, at a
+        // rate that depends on whether the scalar is shared.
+        const size_t nodeCost = 64;
+        if (depth > 128 || nodeCost > budget - std::min(used, budget)) {
+            return false;
+        }
+        used += nodeCost;
+
+        if (node.IsScalar()) {
+            const size_t length = node.Scalar().size();
+            // Digesting a stored scalar is a single copy and hash pass
+            // over its text, which is cheap per byte, so charge a
+            // fraction of its length. Charging a multiple of the length
+            // exhausted the array-wide budget after a few dozen large
+            // strings (for example 1,000 distinct 100 KB strings),
+            // leaving the rest to pairwise comparison, which copies
+            // both strings for every pair and was slower than the
+            // original pairwise scan. A long scalar reached again
+            // through an alias is different: resolving it re-parses the
+            // whole text on every expansion, so repeat occurrences of
+            // the same stored scalar are charged in full. Identity is
+            // only used to price the work; if it is not detected, the
+            // element simply falls back to pairwise comparison.
+            const bool longScalar = length > 1024;
+            const bool shared = longScalar && std::any_of(
+                    seenLongScalars.begin(), seenLongScalars.end(),
+                    [&node](const YAML::Node &seen) { return seen.is(node); });
+            // A long plain scalar that looks like a number is also
+            // charged in full: resolving it re-parses the whole text,
+            // which costs far more per byte than hashing a string, and
+            // an array of aliases to one long number would otherwise
+            // be fingerprinted element by element (4,096 aliases to a
+            // 60,000-digit number took 6.7 s, against a pairwise scan
+            // that finds the duplicate immediately). Only a prefix is
+            // inspected, so a string that merely starts with digits
+            // may be charged in full and fall back, which is safe.
+            const bool longNumber = longScalar
+                    && (node.Tag() == "?" || node.Tag().empty())
+                    && looksLikeNumber(node.Scalar());
+            if (shared || longNumber) {
+                if (length > (budget - used) / 4) {
+                    return false;
+                }
+                used += length * 4;
+            } else {
+                const size_t scalarCost = length / 16;
+                if (scalarCost > budget - used) {
+                    return false;
+                }
+                used += scalarCost;
+                if (longScalar) {
+                    seenLongScalars.push_back(node);
+                }
+            }
+            return true;
+        }
+
+        if (node.IsSequence()) {
+            for (const YAML::Node &child : node) {
+                if (!accumulateExpandedCost(child, depth + 1, budget, used,
+                        seenLongScalars)) {
+                    return false;
+                }
+            }
+            return true;
+        }
+
+        if (node.IsMap()) {
+            for (const auto &member : node) {
+                if (!member.first.IsScalar()) {
+                    return false;
+                }
+                if (!accumulateExpandedCost(member.first, depth + 1, budget,
+                        used, seenLongScalars)
+                        || !accumulateExpandedCost(member.second, depth + 1,
+                                budget, used, seenLongScalars)) {
+                    return false;
+                }
+            }
+            return true;
+        }
+
+        return true;
+    }
+
     /**
      * @brief   Resolve the type and value of the referenced scalar
      *
@@ -522,6 +632,35 @@ class YamlCppValue
         }
 
         return scalar;
+    }
+
+    // Whether a scalar's text starts like a number: an optional sign
+    // followed by digits, or a 0x/0o prefix followed by digits in
+    // that base. Only a short prefix is checked.
+    static bool looksLikeNumber(const std::string &value)
+    {
+        size_t pos = 0;
+        if (!value.empty() && (value[0] == '-' || value[0] == '+')) {
+            pos = 1;
+        }
+        int base = 10;
+        if (value.size() > pos + 2 && value[pos] == '0'
+                && (value[pos + 1] == 'x' || value[pos + 1] == 'o')) {
+            base = value[pos + 1] == 'x' ? 16 : 8;
+            pos += 2;
+        }
+        const size_t end = std::min(value.size(), pos + 32);
+        if (end == pos) {
+            return false;
+        }
+        for (size_t i = pos; i < end; i++) {
+            const char c = value[i];
+            if (!isDigit(c, base) && c != '.' && c != 'e' && c != 'E'
+                    && c != '-' && c != '+') {
+                return false;
+            }
+        }
+        return true;
     }
 
     static bool isNullString(const std::string &value)
@@ -704,6 +843,11 @@ class YamlCppAdapter
     /// object
     YamlCppAdapter(const YAML::Node &value) : BasicAdapter(YamlCppValue{value})
     {
+    }
+
+    bool checkFingerprintBudget(size_t budget, size_t &used) const override
+    {
+        return m_value.checkFingerprintBudget(budget, used);
     }
 };
 

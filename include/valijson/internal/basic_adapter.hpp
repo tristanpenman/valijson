@@ -888,7 +888,7 @@ public:
         return false;
     }
 
-private:
+protected:
 
     const ValueType m_value;
 };

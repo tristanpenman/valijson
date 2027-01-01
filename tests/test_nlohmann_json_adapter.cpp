@@ -1,7 +1,9 @@
 #include <gtest/gtest.h>
 
+#include <chrono>
 #include <cmath>
 #include <limits>
+#include <string>
 
 #include <valijson/adapters/nlohmann_json_adapter.hpp>
 #include <valijson/schema.hpp>
@@ -213,4 +215,125 @@ TEST_F(TestNlohmannJsonAdapter, NonFiniteValuesAreRejectedAsNull)
     nlohmann::json docWithNull;
     docWithNull["value"] = nullptr;
     EXPECT_TRUE(validator.validate(schema, NlohmannJsonAdapter(docWithNull), nullptr));
+}
+
+TEST_F(TestNlohmannJsonAdapter, UniqueItemsLargeArray)
+{
+    using namespace valijson;
+    using namespace valijson::adapters;
+
+    const nlohmann::json schemaJson = {
+        {"type", "array"},
+        {"uniqueItems", true}
+    };
+    Schema schema;
+    SchemaParser parser;
+    parser.populateSchema(NlohmannJsonAdapter(schemaJson), schema);
+    Validator validator(Validator::kStrongTypes);
+
+    // Distinct values sharing a long common prefix: pairwise comparison
+    // of 20,000 such strings took tens of seconds before elements were
+    // fingerprinted and sorted instead.
+    const std::string prefix(64, 'a');
+    nlohmann::json document = nlohmann::json::array();
+    for (int i = 0; i < 20000; ++i) {
+        document.push_back(prefix + std::to_string(i));
+    }
+
+    const auto start = std::chrono::steady_clock::now();
+    EXPECT_TRUE(validator.validate(schema, NlohmannJsonAdapter(document), nullptr));
+    const auto elapsed = std::chrono::duration_cast<std::chrono::seconds>(
+            std::chrono::steady_clock::now() - start);
+    EXPECT_LT(elapsed.count(), 5);
+
+    // A duplicate of the first element at the end must still be found.
+    document.push_back(prefix + "0");
+    EXPECT_FALSE(validator.validate(schema, NlohmannJsonAdapter(document), nullptr));
+}
+
+TEST_F(TestNlohmannJsonAdapter, UniqueItemsEqualitySemantics)
+{
+    using namespace valijson;
+    using namespace valijson::adapters;
+
+    const nlohmann::json schemaJson = {
+        {"type", "array"},
+        {"uniqueItems", true}
+    };
+    Schema schema;
+    SchemaParser parser;
+    parser.populateSchema(NlohmannJsonAdapter(schemaJson), schema);
+    Validator validator(Validator::kStrongTypes);
+
+    // Numbers compare as doubles, object member order is ignored, and
+    // embedded null bytes are significant.
+    EXPECT_FALSE(validator.validate(schema,
+            NlohmannJsonAdapter(nlohmann::json::array({1, 1.0})), nullptr));
+    EXPECT_FALSE(validator.validate(schema,
+            NlohmannJsonAdapter(nlohmann::json::array({-0.0, 0.0})), nullptr));
+    EXPECT_TRUE(validator.validate(schema,
+            NlohmannJsonAdapter(nlohmann::json::array({1, true})), nullptr));
+    EXPECT_FALSE(validator.validate(schema, NlohmannJsonAdapter(
+            nlohmann::json::parse(R"([{"a":1,"b":[1,2]},{"b":[1,2],"a":1}])")), nullptr));
+    EXPECT_TRUE(validator.validate(schema, NlohmannJsonAdapter(nlohmann::json::array(
+            {std::string("a\0b", 3), std::string("a\0c", 3)})), nullptr));
+}
+
+TEST_F(TestNlohmannJsonAdapter, UniqueItemsOversizedElementsFallBack)
+{
+    using namespace valijson;
+    using namespace valijson::adapters;
+
+    const nlohmann::json schemaJson = {
+        {"type", "array"},
+        {"uniqueItems", true}
+    };
+    Schema schema;
+    SchemaParser parser;
+    parser.populateSchema(NlohmannJsonAdapter(schemaJson), schema);
+    Validator validator(Validator::kStrongTypes);
+
+    // Large elements are digested rather than copied, and duplicates
+    // among them must still be found.
+    const std::string large(200 * 1024, 'x');
+    const std::string otherLarge(200 * 1024, 'y');
+    EXPECT_TRUE(validator.validate(schema, NlohmannJsonAdapter(
+            nlohmann::json::array({large, otherLarge})), nullptr));
+    EXPECT_FALSE(validator.validate(schema, NlohmannJsonAdapter(
+            nlohmann::json::array({large, otherLarge, large})), nullptr));
+
+    // A single element cannot be a duplicate and is not inspected.
+    EXPECT_TRUE(validator.validate(schema, NlohmannJsonAdapter(
+            nlohmann::json::array({large})), nullptr));
+}
+
+
+TEST_F(TestNlohmannJsonAdapter, UniqueItemsManyLargeStrings)
+{
+    using namespace valijson;
+    using namespace valijson::adapters;
+
+    const nlohmann::json schemaJson = {
+        {"type", "array"},
+        {"uniqueItems", true}
+    };
+    Schema schema;
+    SchemaParser parser;
+    parser.populateSchema(NlohmannJsonAdapter(schemaJson), schema);
+    Validator validator(Validator::kStrongTypes);
+
+    // Distinct large strings sharing a long common prefix: pairwise
+    // comparison re-reads the shared prefix for every pair, while
+    // digesting reads each string once.
+    const std::string prefix(100 * 1024, 'x');
+    nlohmann::json document = nlohmann::json::array();
+    for (int i = 0; i < 200; ++i) {
+        document.push_back(prefix + std::to_string(i));
+    }
+
+    const auto start = std::chrono::steady_clock::now();
+    EXPECT_TRUE(validator.validate(schema, NlohmannJsonAdapter(document), nullptr));
+    const auto elapsed = std::chrono::duration_cast<std::chrono::seconds>(
+            std::chrono::steady_clock::now() - start);
+    EXPECT_LT(elapsed.count(), 5);
 }

@@ -1,3 +1,4 @@
+#include <chrono>
 #include <cmath>
 #include <cstdint>
 #include <limits>
@@ -320,4 +321,101 @@ TEST_F(TestYamlCppAdapter, ValidatesScalarTypes)
     EXPECT_FALSE(validate("{const: \"1\"}", "1"));
     EXPECT_TRUE(validate("{minimum: 5}", "7"));
     EXPECT_FALSE(validate("{minimum: 5}", "3"));
+}
+
+namespace {
+
+bool validateUniqueItems(const std::string &documentYaml)
+{
+    const YAML::Node schemaNode = YAML::Load("{type: array, uniqueItems: true}");
+    valijson::Schema schema;
+    valijson::SchemaParser parser;
+    parser.populateSchema(valijson::adapters::YamlCppAdapter(schemaNode), schema);
+
+    const YAML::Node documentNode = YAML::Load(documentYaml);
+    valijson::Validator validator;
+    return validator.validate(schema,
+            valijson::adapters::YamlCppAdapter(documentNode), nullptr);
+}
+
+// An array whose elements define anchors a0..aLevels, where each anchor
+// is a pair of references to the previous one, so reading aLevels
+// expands to 2^levels copies of the leaf value.
+std::string nestedAliasDefinitions(unsigned int levels, const std::string &leaf)
+{
+    std::string document = "[&a0 " + leaf;
+    for (unsigned int i = 1; i <= levels; ++i) {
+        document += ", &a" + std::to_string(i) + " [*a"
+            + std::to_string(i - 1) + ", *a" + std::to_string(i - 1) + "]";
+    }
+    return document;
+}
+
+} // namespace
+
+TEST_F(TestYamlCppAdapter, UniqueItemsNestedAliases)
+{
+    // Aliases are expanded when an element is read, so deeply nested
+    // aliases must not be expanded in full just to check uniqueness:
+    // a22 expands to over four million copies of the leaf. Distinct
+    // elements are still recognised as distinct.
+    EXPECT_TRUE(validateUniqueItems(nestedAliasDefinitions(22, "1") + ", 2]"));
+
+    // Equal elements reached through aliases are still duplicates.
+    EXPECT_FALSE(validateUniqueItems(nestedAliasDefinitions(10, "1") + ", *a10]"));
+    EXPECT_TRUE(validateUniqueItems(nestedAliasDefinitions(10, "1") + ", 2]"));
+}
+
+TEST_F(TestYamlCppAdapter, UniqueItemsAliasToLongNumber)
+{
+    // Resolving a YAML scalar parses its whole text, so expanding
+    // aliases to a long number must be rejected by cost, not by the
+    // size of the resulting fingerprint: a12 is 4,096 copies of a
+    // 60,000-digit number, which took seconds to fingerprint.
+    const std::string document =
+        nestedAliasDefinitions(12, std::string(60000, '1')) + ", 2]";
+    const auto start = std::chrono::steady_clock::now();
+    EXPECT_TRUE(validateUniqueItems(document));
+    const auto elapsed = std::chrono::duration_cast<std::chrono::seconds>(
+            std::chrono::steady_clock::now() - start);
+    EXPECT_LT(elapsed.count(), 2);
+}
+
+TEST_F(TestYamlCppAdapter, UniqueItemsManyLargeStrings)
+{
+    // Distinct large strings are stored once each, so digesting them
+    // is linear in the size of the document. Charging a multiple of
+    // each string's length against the array-wide budget exhausted
+    // that budget after a few dozen elements and left the rest to
+    // pairwise comparison, which copies both strings for every pair
+    // and took longer than the original pairwise scan (1,000 strings
+    // of 100 KB: 23.4 s, against 6.4 s pairwise).
+    YAML::Node document(YAML::NodeType::Sequence);
+    for (int i = 0; i < 300; ++i) {
+        std::string value(100 * 1024, 'a');
+        value.replace(0, std::to_string(i).size(), std::to_string(i));
+        document.push_back(value);
+    }
+
+    const YAML::Node schemaNode = YAML::Load("{type: array, uniqueItems: true}");
+    valijson::Schema schema;
+    valijson::SchemaParser parser;
+    parser.populateSchema(valijson::adapters::YamlCppAdapter(schemaNode), schema);
+
+    valijson::Validator validator;
+    const auto start = std::chrono::steady_clock::now();
+    EXPECT_TRUE(validator.validate(schema,
+            valijson::adapters::YamlCppAdapter(document), nullptr));
+    const auto elapsed = std::chrono::duration_cast<std::chrono::seconds>(
+            std::chrono::steady_clock::now() - start);
+    EXPECT_LT(elapsed.count(), 2);
+}
+
+TEST_F(TestYamlCppAdapter, UniqueItemsNonScalarKey)
+{
+    // A map whose key is not a scalar cannot be presented with string
+    // keys; it must fall back to pairwise comparison rather than throw,
+    // including in builds with VALIJSON_USE_EXCEPTIONS=0.
+    EXPECT_TRUE(validateUniqueItems("- {? [1, 2] : x}\n- 3\n"));
+    EXPECT_FALSE(validateUniqueItems("- {a: 1}\n- {a: 1}\n"));
 }
