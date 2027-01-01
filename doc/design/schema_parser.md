@@ -96,6 +96,8 @@ constraints::RequiredConstraint makeRequiredConstraint(
 
 This all becomes more complicated when handling validation keywords that require a sub-schema, such as `properties`, `additionalProperties`, or `patternProperties`. This is where the recursive nature of schema parsing comes in.
 
+Sub-schemas are populated by `populateNestedSchema()`. To avoid overflowing the stack, it only calls `populateSchema()` recursively up to a fixed depth. Sub-schemas beyond that depth are added to a queue in the schema registry, and are populated once the initial call to `resolveThenPopulateSchema()` has returned. Schemas that are nested more than 1024 levels deep are rejected.
+
 The first step in parsing a sub-schema is a call to `makeOrReuseSchema()`, declared as:
 
 ```c++

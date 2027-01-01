@@ -225,6 +225,7 @@ constexpr const char *kTestSuiteFiles[] = {
 //
 
 const std::vector<const char *> kLocalTestFiles = {
+    "deeply-nested-definitions.json",
     "draft6-draft7-features.json",
     "id-anchor-base-uri.json",
     "integer-multiple-of.json",

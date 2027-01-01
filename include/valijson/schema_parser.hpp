@@ -1,6 +1,7 @@
 #pragma once
 
 #include <algorithm>
+#include <cstddef>
 #include <functional>
 #include <iostream>
 #include <optional>
@@ -157,8 +158,17 @@ public:
 #endif
             resolveThenPopulateSchema(schema, node, node, schema, std::optional<std::string>(), "", fetchDoc, nullptr,
                     nullptr, docCache, schemaRegistry, followedReferences);
+
+            // Populating a subschema may add further pending subschemas
+            while (!schemaRegistry.pending.empty()) {
+                const std::function<void()> populate = std::move(schemaRegistry.pending.front());
+                schemaRegistry.pending.pop_front();
+                populate();
+            }
 #if VALIJSON_USE_EXCEPTIONS
         } catch (...) {
+            // Pending functions may refer to fetched documents
+            schemaRegistry.pending.clear();
             freeDocumentCache<AdapterType>(docCache, freeDoc);
             throw;
         }
@@ -168,6 +178,12 @@ public:
     }
 
 private:
+
+    /// Maximum number of reference tokens in the JSON Pointer to a subschema
+    static constexpr std::ptrdiff_t kMaxSchemaDepth = 1024;
+
+    /// Maximum number of subschemas that are populated recursively
+    static constexpr size_t kMaxRecursionDepth = 64;
 
     typedef std::vector<std::pair<std::string, const ConstraintBuilder *>>
         ConstraintBuilders;
@@ -557,6 +573,64 @@ private:
     }
 
     /**
+     * @brief  Populate a nested subschema, without overflowing the stack
+     *
+     * Subschemas are populated recursively up to a fixed depth. Subschemas
+     * beyond that depth, whether they are nested or reached through a chain of
+     * definitions that refer to each other, are populated later.
+     *
+     * Recursion is not avoided altogether, as identifiers are registered when
+     * a subschema is populated. The order in which subschemas are populated
+     * can therefore affect how JSON References to identifiers are resolved.
+     *
+     * The parameters are the same as for populateSchema(). If the subschema is
+     * populated later, they are copied, except for the rootSchema, subschema,
+     * docCache and schemaRegistry, which exist until parsing has finished.
+     */
+    template<typename AdapterType>
+    void populateNestedSchema(
+        Schema &rootSchema,
+        const AdapterType &rootNode,
+        const AdapterType &node,
+        const Subschema &subschema,
+        const std::optional<std::string> &currentScope,
+        const std::string &nodePath,
+        const typename FunctionPtrs<AdapterType>::FetchDoc &fetchDoc,
+        const Subschema *parentSubschema,
+        const std::string *ownName,
+        typename DocumentCache<AdapterType>::Type &docCache,
+        SchemaRegistry &schemaRegistry)
+    {
+        // The registry contains the path of each subschema, so memory use is
+        // quadratic in the depth, and validation is recursive. JSON References
+        // do not count towards the limit, as paths start from the referenced
+        // node, so that large schemas with many definitions are accepted.
+        if (std::count(nodePath.begin(), nodePath.end(), '/') > kMaxSchemaDepth) {
+            throwRuntimeError("Schema is nested too deeply.");
+        }
+
+        if (schemaRegistry.recursionDepth < kMaxRecursionDepth) {
+            ++schemaRegistry.recursionDepth;
+            populateSchema(rootSchema, rootNode, node, subschema,
+                    currentScope, nodePath, fetchDoc, parentSubschema, ownName,
+                    docCache, schemaRegistry);
+            --schemaRegistry.recursionDepth;
+            return;
+        }
+
+        const std::optional<std::string> name = ownName ?
+                std::optional<std::string>(*ownName) : std::nullopt;
+
+        schemaRegistry.pending.push_back(
+                [this, &rootSchema, rootNode, node, &subschema, currentScope, nodePath, fetchDoc,
+                        parentSubschema, name, &docCache, &schemaRegistry]() {
+                    populateSchema(rootSchema, rootNode, node, subschema,
+                            currentScope, nodePath, fetchDoc, parentSubschema,
+                            name ? &*name : nullptr, docCache, schemaRegistry);
+                });
+    }
+
+    /**
      * @brief  Recursive helper function for retrieving or creating schemas
      *
      * This function will be applied recursively until a concrete node is found.
@@ -627,7 +701,7 @@ private:
             // to the current node, so the schema that was returned will need
             // to be populated
             if (!registeredPtr) {
-                populateSchema(rootSchema, rootNode, node, *subschema,
+                populateNestedSchema(rootSchema, rootNode, node, *subschema,
                         currentScope, nodePath, fetchDoc, parentSubschema,
                         ownName, docCache, schemaRegistry);
             }
@@ -676,7 +750,7 @@ private:
                 newRegistryKeys.push_back(idRef);
                 updateSchemaRegistry(schemaRegistry, newRegistryKeys, subschema);
 
-                populateSchema(rootSchema, registeredRoot, registeredRoot,
+                populateNestedSchema(rootSchema, registeredRoot, registeredRoot,
                         *subschema, registeredScope, "", fetchDoc,
                         parentSubschema, ownName, docCache, schemaRegistry);
 
@@ -723,7 +797,7 @@ private:
                 newRegistryKeys.push_back(queryKey);
                 updateSchemaRegistry(schemaRegistry, newRegistryKeys, subschema);
 
-                populateSchema(rootSchema, registeredRoot, referencedAdapter,
+                populateNestedSchema(rootSchema, registeredRoot, referencedAdapter,
                         *subschema, referencedScope, actualJsonPointer,
                         fetchDoc, parentSubschema, ownName, docCache,
                         schemaRegistry);
@@ -2476,7 +2550,8 @@ private:
         if (properties) {
             for (const Member m : properties->getObject()) {
                 const std::string &property = m.first;
-                const std::string childPath = propertiesPath + "/" + property;
+                const std::string childPath = propertiesPath + "/" +
+                        escapeJsonPointerToken(property);
                 const Subschema *subschema = makeOrReuseSchema<AdapterType>(
                         rootSchema, rootNode, m.second, currentScope, childPath,
                         fetchDoc, parentSubschema, &property, docCache,
@@ -2489,7 +2564,8 @@ private:
         if (patternProperties) {
             for (const Member m : patternProperties->getObject()) {
                 const std::string &pattern = m.first;
-                const std::string childPath = patternPropertiesPath + "/" + pattern;
+                const std::string childPath = patternPropertiesPath + "/" +
+                        escapeJsonPointerToken(pattern);
                 const Subschema *subschema = makeOrReuseSchema<AdapterType>(
                         rootSchema, rootNode, m.second, currentScope, childPath,
                         fetchDoc, parentSubschema, &pattern, docCache,

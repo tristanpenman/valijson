@@ -426,6 +426,8 @@ Valijson supports the validation keywords defined in [JSON Schema Draft 7](https
 
 The `default` keyword is annotation-only and does not affect validation. Valijson validates the `date`, `time`, `date-time`, `email`, `hostname`, `ipv4`, `ipv6`, `json-pointer`, `relative-json-pointer`, `regex`, `uri`, `uri-reference`, and `uri-template` formats; other formats are not currently enforced. The `regex` format checks that the configured regular expression engine can compile the string, and is only enforced when exceptions are enabled.
 
+Schemas can be nested up to 1024 levels deep, counted as the number of reference tokens in the JSON Pointer to a subschema. `SchemaParser::populateSchema()` reports a runtime error for schemas that are nested more deeply. JSON References do not count towards this limit.
+
 Local JSON References are supported. Remote references are supported when document-fetch and document-release callbacks are supplied to `SchemaParser::populateSchema()`.
 
 ## JSON Inspector
