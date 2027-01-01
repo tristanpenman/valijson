@@ -192,6 +192,7 @@ if(valijson_BUILD_TESTS)
         tests/test_email.cpp
         tests/test_exception_safety.cpp
         tests/test_hostname.cpp
+        tests/test_infinite_loop.cpp
         tests/test_integer_type.cpp
         tests/test_json_pointer.cpp
         tests/test_jsoncpp_adapter.cpp
