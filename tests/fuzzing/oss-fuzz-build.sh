@@ -44,6 +44,33 @@ cd ../tests/fuzzing
 	format_fuzzer.cpp -o "${OUT}/format_fuzzer"
 cp format_fuzzer.dict "${OUT}/format_fuzzer.dict"
 
+# Compile parseDouble() once for each implementation
+# shellcheck disable=SC2086
+"$CXX" $CXXFLAGS -c -I/src/valijson/include \
+	-DDOUBLE_PARSER_NAMESPACE=from_chars \
+	-DDOUBLE_PARSER_FUNCTION=parseDoubleFromChars \
+	-DVALIJSON_HAS_STD_FROM_CHARS=1 \
+	double_parser_variant.cpp -o double_parser_from_chars.o
+# shellcheck disable=SC2086
+"$CXX" $CXXFLAGS -c -I/src/valijson/include \
+	-I/src/valijson/thirdparty/fast_float/include \
+	-DDOUBLE_PARSER_NAMESPACE=fast_float_variant \
+	-DDOUBLE_PARSER_FUNCTION=parseDoubleFastFloat \
+	-DVALIJSON_HAS_STD_FROM_CHARS=0 \
+	-DVALIJSON_HAS_FAST_FLOAT_FROM_CHARS \
+	double_parser_variant.cpp -o double_parser_fast_float.o
+# shellcheck disable=SC2086
+"$CXX" $CXXFLAGS -c -I/src/valijson/include \
+	-DDOUBLE_PARSER_NAMESPACE=stream \
+	-DDOUBLE_PARSER_FUNCTION=parseDoubleStream \
+	-DVALIJSON_HAS_STD_FROM_CHARS=0 \
+	double_parser_variant.cpp -o double_parser_stream.o
+# shellcheck disable=SC2086
+"$CXX" $CXXFLAGS "$LIB_FUZZING_ENGINE" \
+	double_parser_fuzzer.cpp double_parser_from_chars.o \
+	double_parser_fast_float.o double_parser_stream.o \
+	-o "${OUT}/double_parser_fuzzer"
+
 mkdir seed_corpus
 
 find "${SRC}/valijson/thirdparty/JSON-Schema-Test-Suite/validation/tests" -name "*.json" | while read file; do

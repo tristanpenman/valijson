@@ -630,43 +630,11 @@ class YamlCppValue
             return true;
         }
 
-        // Check the syntax, as parseDouble() also accepts other forms, such
-        // as 'inf' and hexadecimal numbers
-        size_t i = 0;
-        size_t digits = 0;
-        while (i < unsignedValue.size() && isDigit(unsignedValue[i], 10)) {
-            i++;
-            digits++;
-        }
-        if (i < unsignedValue.size() && unsignedValue[i] == '.') {
-            i++;
-            while (i < unsignedValue.size() && isDigit(unsignedValue[i], 10)) {
-                i++;
-                digits++;
-            }
-        }
-        if (digits == 0) {
-            return false;
-        }
-        if (i < unsignedValue.size() && (unsignedValue[i] == 'e' || unsignedValue[i] == 'E')) {
-            i++;
-            if (i < unsignedValue.size() && (unsignedValue[i] == '-' || unsignedValue[i] == '+')) {
-                i++;
-            }
-            const size_t exponentStart = i;
-            while (i < unsignedValue.size() && isDigit(unsignedValue[i], 10)) {
-                i++;
-            }
-            if (i == exponentStart) {
-                return false;
-            }
-        }
-        if (i != unsignedValue.size()) {
-            return false;
-        }
-
+        // parseDouble() only accepts decimal numbers, like YAML does, but
+        // with a minus sign, which has already been taken
         double doubleValue = 0;
-        if (!internal::parseDouble(unsignedValue, doubleValue)) {
+        if ((!unsignedValue.empty() && unsignedValue[0] == '-') ||
+                !internal::parseDouble(unsignedValue, doubleValue)) {
             return false;
         }
 
