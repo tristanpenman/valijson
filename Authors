@@ -1,5 +1,36 @@
+Valijson is the work of dozens of individuals. Authors are grouped below
+by the year of their first contribution; the note under each name describes
+their contributions in that first year.
+
+If you have contributed to Valijson and are not included in this list, please
+reach out so that I can correct it.
+
+2013
+----
+
 Tristan Penman, tristan@tristanpenman.com
 	Core library development
+
+2014
+----
+
+Richard Clamp, richardc@unixbeard.net
+	Boost-related fixes
+
+2015
+----
+
+Hiroyuki Kobayashi (shsfre09), shsfre09@gmail.com
+	Adapter for picojson parser library
+
+Michael Smith, michael.smith@puppetlabs.com
+	Memory management improvements for RapidJson parser library
+
+Bimal Jacob, Bimal.Jacob@rockwellcollins.com
+	Core library fixes
+
+2016
+----
 
 James Jensen, jjensen@akamai.com, changes Copyright (c) 2016 Akamai Technologies
 	Polymorphic constraint support
@@ -10,15 +41,6 @@ Tengiz Sharafiev, btolfa+github@gmail.com
 hotwatermorning (github username), hotwatermorning@gmail.com
 	Adapter for json11 parser library
 
-shsfre09 (github username), <email address unknown>
-	Adapter for picojson parser library
-
-Michael Smith, michael.smith@puppetlabs.com
-	Memory management improvements for RapidJson parser library
-
-Richard Clamp, richardc@unixbeard.net
-	Boost-related fixes
-
 Lars Immisch, lars@ibp.de
 	noboost branch
 
@@ -28,17 +50,236 @@ Nicolas Witczak, n_witczak@yahoo.com
 Martin Robinson, 0x4d52@gmail.com
 	Bug fixes
 
+Adam Sunderland, iterion@gmail.com
+	Core library fixes
+
+Rian Quinn, rianquinn@gmail.com
+	Core library fixes
+
+Santosh Multhalli, santosh.multhalli@rockwellcollins.com
+	Core library fixes
+
+2017
+----
+
 Pierre Lamot, pierre.lamot@yahoo.fr
 	Adapter for Qt JSON parser
 
 drewxa (github username), bo.ro.da@mail.ru
 	Adapter for Poco JSON parser
 
+Charles Francoise, charles.francoise@gmail.com
+	Core library fixes
+
+JustCameToHelp, libor.pospichal@email.cz
+	Core library fixes
+
+Kodekarl, kodekarl@users.noreply.github.com
+	Core library fixes
+
+Stefan Agner, stefan@agner.ch
+	Core library fixes
+
+Valeriy Bykov, valery.bickov@gmail.com
+	Core library fixes
+
+2018
+----
+
+Andrij Abyzov, drolevar@gmail.com
+	Core library fixes
+
+Christoph König, christoph.koenig@gmail.com
+	Core library fixes
+
+Daniel D'Avella, ddavella@stsci.edu
+	Core library fixes
+
+Sebastian Stammler, stammler.s@gmail.com
+	Core library fixes
+
+Tobias Kussel, kussel@cbs.tu-darmstadt.de
+	Core library fixes
+
+2019
+----
+
+Delgan, Delgan@users.noreply.github.com
+	Validation error reporting and build fixes
+
+WebFolder OÜ, support@webfolder.io
+	Core library fixes
+
+2020
+----
+
+Adam Korczynski, adam@adalogics.com
+	OSS-Fuzz and fuzzing improvements
+
+Arthur Farias, arthur@afarias.org
+	Core library fixes
+
+Ayaz Salikhov, mathbunnyru@users.noreply.github.com
+	Core library fixes
+
+Cédric CARRÉE, beg0@free.fr
+	Core library fixes
+
 Jordan Bayles (jophba), jophba@chromium.org
 	JsonCpp owner
+
+Joshua Eckroth, eckroth@cse.ohio-state.edu
+	Core library fixes
+
+Pascal Heinrich, pascal.heinrich@vipco.de
+	Core library fixes
+
+Samuel, 92.reader@gmail.com
+	Core library fixes
+
+Silver Kuusik, silver@robokoding.com
+	Core library fixes
+
+myxo, klimov.ns@mail.ru
+	Core library fixes
+
+pete, petr.krasnoshchekov@wirenboard.ru
+	Core library fixes
+
+2021
+----
 
 Matt Young (matty0ung), <mfsy@yahoo.com>
 	Adapter for Boost.JSON parser library
 
+Anish Monachan (anishmonachan7), anish.monachan@bilberry.io
+	Core library fixes
+
+Brian Sipos, bsipos@rkf-eng.com
+	Core library fixes
+
+Konstantin Plotnikov, 70649616+clain-kp@users.noreply.github.com
+	Core library fixes
+
+Marco Porsch, marco.porsch@intenta.de
+	Schema memory management and validation ordering fixes
+
+Ray Vincent, rayhvincent@gmail.com
+	Core library fixes
+
+Yang Jiao, yjiao1996@gmail.com
+	Core library fixes
+
+veselypeta, veselypeta@gmail.com
+	Core library fixes
+
+2022
+----
+
+Austin Haigh, austin.haigh@hach.com
+	Preprocessor macro typo fixes
+
+Jesse Hoogervorst, jesse@deltaxlab.com
+	Poco integer handling and Schema/Subschema move support
+
+Johannes Rave, rave.johannes@gmail.com
+	Time-related format fields
+
 Pras Velagapudi (psigen), <psigen@gmail.com>
 	Adapter for yaml-cpp parser library
+
+2023
+----
+
+Cheng Cao, bobcaocheng@gmail.com
+	Modern nlohmann/json and Visual Studio compatibility
+
+Chris Brumgard, brumgardcd@ornl.gov
+	Forward-only array iterator support
+
+David Korczynski, david@adalogics.com
+	CIFuzz GitHub Actions integration
+
+Dominic Reber, dominic@aica.tech
+	Fixes for the yaml-cpp adapter
+
+Nathaniel Brough, nathaniel.brough@gmail.com
+	GitHub Actions CI configuration
+
+yekuang, k-ye@users.noreply.github.com
+	Linux build fixes
+
+2024
+----
+
+BohdanBuinich, bohdanx.buinich@intel.com
+	Boost 1.85 compatibility
+
+Maarten van der Schrieck, maarten@thingsconnected.nl
+	Compiler warning fixes and documentation updates
+
+Josh Soref, 2119212+jsoref@users.noreply.github.com
+	Documentation links and spelling fixes
+
+Mikhail Khachayants, mkhachaiants@gmail.com
+	Buffer, reference recursion, and division-by-zero fixes; fuzzing improvements
+
+sandwoodK, sandwoodpoubelle@gmail.com
+	Configurable regular expression engine
+
+2025
+----
+
+Carl Smedstad, carl.smedstad@protonmail.com
+	Non-finite float handling in the nlohmann adapter
+
+Guillermo E. Martinez, martinez.enrique@autozone.com
+	Bundling script update
+
+Julien Marrec, julien.marrec@gmail.com
+	RegexEngine support for format validation
+
+Mark Gillard, marzer_@hotmail.com
+	Boost.Regex support
+
+Mindaugas Paznekas, 61081378+MindaugasPaznekas@users.noreply.github.com
+	Validation error message fix
+
+Pritesh Patel, pritesh.patel@autodesk.com
+	Bundling script update
+
+2026
+----
+
+94xhn, 87560781+94xhn@users.noreply.github.com
+	JSON Pointer out-of-range error handling
+
+aizu-m, aizumusheer2@gmail.com
+	UTF-8 length, numeric overflow, and locale-independent parsing fixes
+
+Alexey Savchkov, alexdev@mail.ee
+	CMake package installation fixes
+
+bg0d-droid, cyb4rbg0d@gmail.com
+	Allocator failure and const constraint copy fixes
+
+Dirk Müller, dirk@dmllr.de
+	Relative URI path bounds fix
+
+Mike McClintock, mikemclintock@proton.me
+	JSON Pointer and multipleOf fixes
+
+Nikita Ushakov, ushakovn@tcd.ie
+	Signed conversion warning fix
+
+PandapipBot, gavinnjohn+githubrobot@gmail.com
+	QtJsonAdapter integer fix and json11 test configuration
+
+Roman Ondráček, mail@romanondracek.cz
+	Schema validation, URI and format support, fuzzing, and simdjson adapter
+
+sevenv1, 134447205+sevenv1@users.noreply.github.com
+	Integer multipleOf and propertyNames validation fixes
+
+wim delvaux, wim.delvaux@adaptiveplanet.com
+	QVariant adapter
