@@ -195,6 +195,7 @@ if(valijson_BUILD_TESTS)
         tests/test_integer_type.cpp
         tests/test_json_pointer.cpp
         tests/test_jsoncpp_adapter.cpp
+        tests/test_max_depth.cpp
         tests/test_nlohmann_json_adapter.cpp
         tests/test_rapidjson_adapter.cpp
         tests/test_picojson_adapter.cpp

@@ -9293,6 +9293,64 @@ inline bool isMultipleOfInteger(double value, int64_t divisor)
     return significand % static_cast<uint64_t>(divisor) == 0;
 }
 
+/**
+ * @brief  Limit on the nesting depth of the values that are validated
+ *
+ * One instance is shared by all visitors that take part in a validation. A
+ * value beyond the limit must never be accepted, but a failure within 'not',
+ * 'if', 'anyOf' or 'contains' does not cause the document to be rejected. The
+ * limit being exceeded is therefore recorded here, rather than only being
+ * reported as a failure to validate.
+ */
+struct DepthLimit
+{
+    explicit DepthLimit(size_t limit)
+      : maxDepth(limit) { }
+
+    /// Record that the limit was exceeded; only the first path is kept
+    void exceed(const ValidationResults::Path &valuePath)
+    {
+        if (!exceeded) {
+            exceeded = true;
+            path = valuePath;
+        }
+    }
+
+    /// Number of arrays and objects that a value may be nested in
+    const size_t maxDepth;
+
+    /// Set if a value beyond the limit was found
+    bool exceeded = false;
+
+    /// Path of the first value that was found beyond the limit
+    ValidationResults::Path path;
+};
+
+/**
+ * @brief  Check whether a value contains values nested beyond a given depth
+ *
+ * The recursion is bounded by \c maxDepth.
+ */
+template<typename AdapterType>
+bool isNestedDeeperThan(const AdapterType &value, size_t maxDepth)
+{
+    if (value.isArray()) {
+        for (const AdapterType element : value.asArray()) {
+            if (maxDepth == 0 || isNestedDeeperThan(element, maxDepth - 1)) {
+                return true;
+            }
+        }
+    } else if (value.isObject()) {
+        for (const typename AdapterType::ObjectMember member : value.asObject()) {
+            if (maxDepth == 0 || isNestedDeeperThan(member.second, maxDepth - 1)) {
+                return true;
+            }
+        }
+    }
+
+    return false;
+}
+
 }  // namespace detail
 
 /**
@@ -9320,6 +9378,10 @@ public:
      * @param  regexesCache Cache of already created RegexEngine objects for pattern
      *                      constraints.
      * @param  strictNumbers Require values matching the number type to be finite.
+     * @param  depthLimit   Optional pointer to the depth limit shared by all
+     *                      visitors of a validation.
+     * @param  depth        Number of arrays and objects that the target is
+     *                      nested in, only used if depthLimit is set.
      */
     ValidationVisitor(const AdapterType &target,
                       ValidationResults::Path path,
@@ -9327,14 +9389,18 @@ public:
                       const bool strictDateTime,
                       ValidationResults *results,
                       std::unordered_map<std::string, RegexEngine>& regexesCache,
-                      const bool strictNumbers = false)
+                      const bool strictNumbers = false,
+                      detail::DepthLimit *depthLimit = nullptr,
+                      const size_t depth = 0)
       : m_target(target),
         m_path(std::move(path)),
         m_results(results),
         m_strictTypes(strictTypes),
         m_strictDateTime(strictDateTime),
         m_strictNumbers(strictNumbers),
-        m_regexesCache(regexesCache) { }
+        m_regexesCache(regexesCache),
+        m_depthLimit(depthLimit),
+        m_depth(depth) { }
 
     /**
      * @brief  Validate the target against a schema.
@@ -9353,6 +9419,11 @@ public:
      */
     bool validateSchema(const Subschema &subschema)
     {
+        if (m_depthLimit && m_depth > m_depthLimit->maxDepth) {
+            m_depthLimit->exceed(m_path);
+            return false;
+        }
+
         if (subschema.getAlwaysInvalid()) {
             return false;
         }
@@ -9434,7 +9505,8 @@ public:
         ValidationResults *childResults = (m_results) ? &newResults : nullptr;
 
         ValidationVisitor<AdapterType, RegexEngine> v(
-            m_target, m_path, m_strictTypes, m_strictDateTime, childResults, m_regexesCache, m_strictNumbers);
+            m_target, m_path, m_strictTypes, m_strictDateTime, childResults, m_regexesCache, m_strictNumbers,
+            m_depthLimit, m_depth);
 
         constraint.applyToSubschemas(
                 ValidateSubschemas(m_target, m_path, false, true, v, childResults, &numValidated, nullptr));
@@ -9467,8 +9539,10 @@ public:
         ValidationResults* conditionalResults = (m_results) ? &newResults : nullptr;
 
         // Create a validator to evaluate the conditional
-        ValidationVisitor ifValidator(m_target, m_path, m_strictTypes, m_strictDateTime, nullptr, m_regexesCache, m_strictNumbers);
-        ValidationVisitor thenElseValidator(m_target, m_path, m_strictTypes, m_strictDateTime, conditionalResults, m_regexesCache, m_strictNumbers);
+        ValidationVisitor ifValidator(m_target, m_path, m_strictTypes, m_strictDateTime, nullptr, m_regexesCache, m_strictNumbers,
+            m_depthLimit, m_depth);
+        ValidationVisitor thenElseValidator(m_target, m_path, m_strictTypes, m_strictDateTime, conditionalResults, m_regexesCache, m_strictNumbers,
+            m_depthLimit, m_depth);
 
         bool validated = false;
         if (ifValidator.validateSchema(*constraint.getIfSubschema())) {
@@ -9532,7 +9606,8 @@ public:
 
         bool validated = false;
         for (const auto &el : arr) {
-            ValidationVisitor containsValidator(el, m_path, m_strictTypes, m_strictDateTime, nullptr, m_regexesCache, m_strictNumbers);
+            ValidationVisitor containsValidator(el, m_path, m_strictTypes, m_strictDateTime, nullptr, m_regexesCache, m_strictNumbers,
+                m_depthLimit, m_depth + 1);
             if (containsValidator.validateSchema(*subschema)) {
                 validated = true;
                 break;
@@ -9866,7 +9941,8 @@ public:
             constraint.applyToItemSubschemas(
                     ValidateItems(arr, m_path, true, m_results != nullptr,
                             m_strictTypes, m_strictDateTime, m_results, &numValidated,
-                            &validated, m_regexesCache, m_strictNumbers));
+                            &validated, m_regexesCache, m_strictNumbers,
+                            m_depthLimit, m_depth + 1));
 
             if (!m_results && !validated) {
                 return false;
@@ -9893,7 +9969,8 @@ public:
                     });
 
                     ValidationVisitor<AdapterType, RegexEngine> validator(
-                        *itr, newPath, m_strictTypes, m_strictDateTime, m_results, m_regexesCache, m_strictNumbers);
+                        *itr, newPath, m_strictTypes, m_strictDateTime, m_results, m_regexesCache, m_strictNumbers,
+                        m_depthLimit, m_depth + 1);
 
                     if (!validator.validateSchema(*additionalItemsSubschema)) {
                         if (m_results) {
@@ -10303,7 +10380,8 @@ public:
             return false;
         }
 
-        ValidationVisitor<AdapterType, RegexEngine> v(m_target, m_path, m_strictTypes, m_strictDateTime, nullptr, m_regexesCache, m_strictNumbers);
+        ValidationVisitor<AdapterType, RegexEngine> v(m_target, m_path, m_strictTypes, m_strictDateTime, nullptr, m_regexesCache, m_strictNumbers,
+            m_depthLimit, m_depth);
         if (v.validateSchema(*subschema)) {
             if (m_results) {
                 m_results->pushError(m_path,
@@ -10330,7 +10408,8 @@ public:
         ValidationResults newResults;
         ValidationResults *childResults = (m_results) ? &newResults : nullptr;
         ValidationVisitor<AdapterType, RegexEngine> v(
-            m_target, m_path, m_strictTypes, m_strictDateTime, childResults, m_regexesCache, m_strictNumbers);
+            m_target, m_path, m_strictTypes, m_strictDateTime, childResults, m_regexesCache, m_strictNumbers,
+            m_depthLimit, m_depth);
 
         constraint.applyToSubschemas(
                 ValidateSubschemas(m_target, m_path, true, true, v, childResults, &numValidated, nullptr));
@@ -10439,7 +10518,8 @@ public:
                 ValidatePropertySubschemas(
                         object, m_path, true, m_results != nullptr, true, m_strictTypes,
                         m_strictDateTime, m_results,
-                        &propertiesMatched, &validated, m_regexesCache, m_strictNumbers));
+                        &propertiesMatched, &validated, m_regexesCache, m_strictNumbers,
+                        m_depthLimit, m_depth + 1));
 
         // Exit early if validation failed, and we're not collecting exhaustive
         // validation results
@@ -10453,7 +10533,8 @@ public:
                 ValidatePatternPropertySubschemas(
                         object, m_path, true, false, true, m_strictTypes, m_strictDateTime,
                         m_results, &propertiesMatched,
-                        &validated, m_regexesCache, m_strictNumbers));
+                        &validated, m_regexesCache, m_strictNumbers,
+                        m_depthLimit, m_depth + 1));
 
         // Validate against additionalProperties subschema for any properties
         // that have not yet been matched
@@ -10490,7 +10571,8 @@ public:
                 });
 
                 // Create a validator to validate the property's value
-                ValidationVisitor validator(m.second, newPath, m_strictTypes, m_strictDateTime, m_results, m_regexesCache, m_strictNumbers);
+                ValidationVisitor validator(m.second, newPath, m_strictTypes, m_strictDateTime, m_results, m_regexesCache, m_strictNumbers,
+                    m_depthLimit, m_depth + 1);
                 if (!validator.validateSchema(*additionalPropertiesSubschema)) {
                     if (m_results) {
                         m_results->pushError(m_path, "Failed to validate against additional properties schema.");
@@ -10521,7 +10603,8 @@ public:
         for (const typename AdapterType::ObjectMember m : m_target.asObject()) {
             adapters::StdStringAdapter stringAdapter(m.first);
             ValidationVisitor<adapters::StdStringAdapter, RegexEngine> validator(
-                stringAdapter, m_path, m_strictTypes, m_strictDateTime, nullptr, m_regexesCache, m_strictNumbers);
+                stringAdapter, m_path, m_strictTypes, m_strictDateTime, nullptr, m_regexesCache, m_strictNumbers,
+                m_depthLimit, m_depth);
 
             if (!validator.validateSchema(*constraint.getSubschema())) {
                 if (!m_results) {
@@ -10600,7 +10683,8 @@ public:
 
             // Create a validator for the current array item
             ValidationVisitor<AdapterType, RegexEngine> validationVisitor(
-                item, newPath, m_strictTypes, m_strictDateTime, m_results, m_regexesCache, m_strictNumbers);
+                item, newPath, m_strictTypes, m_strictDateTime, m_results, m_regexesCache, m_strictNumbers,
+                m_depthLimit, m_depth + 1);
 
             // Perform validation
             if (!validationVisitor.validateSchema(*itemsSubschema)) {
@@ -11003,6 +11087,16 @@ public:
                 bool containsNaN = false;
                 item.fingerprintable = Fingerprint::compute(
                         elements[i], 0, item.digest, containsNaN);
+                if (!item.fingerprintable && m_depthLimit
+                        && (m_depth >= m_depthLimit->maxDepth
+                            || detail::isNestedDeeperThan(elements[i],
+                                    m_depthLimit->maxDepth - m_depth - 1))) {
+                    // Nesting is one of the reasons for an element not to
+                    // be digested. Comparing elements is recursive, and
+                    // not subject to the limit in validateSchema().
+                    m_depthLimit->exceed(m_path);
+                    return false;
+                }
                 if (item.fingerprintable && containsNaN) {
                     // NaN never compares equal, so make this digest
                     // unique to this occurrence.
@@ -11254,7 +11348,9 @@ private:
                 unsigned int *numValidated,
                 bool *validated,
                 std::unordered_map<std::string, RegexEngine>& regexesCache,
-                bool strictNumbers)
+                bool strictNumbers,
+                detail::DepthLimit *depthLimit,
+                size_t itemDepth)
           : m_arr(arr),
             m_path(path),
             m_continueOnSuccess(continueOnSuccess),
@@ -11265,7 +11361,9 @@ private:
             m_results(results),
             m_numValidated(numValidated),
             m_validated(validated),
-            m_regexesCache(regexesCache) { }
+            m_regexesCache(regexesCache),
+            m_depthLimit(depthLimit),
+            m_itemDepth(itemDepth) { }
 
         bool operator()(unsigned int index, const Subschema *subschema) const
         {
@@ -11286,7 +11384,8 @@ private:
             itr.advance(index);
 
             // Validate current array item
-            ValidationVisitor validator(*itr, newPath, m_strictTypes, m_strictDateTime, m_results, m_regexesCache, m_strictNumbers);
+            ValidationVisitor validator(*itr, newPath, m_strictTypes, m_strictDateTime, m_results, m_regexesCache, m_strictNumbers,
+                m_depthLimit, m_itemDepth);
             if (validator.validateSchema(*subschema)) {
                 if (m_numValidated) {
                     (*m_numValidated)++;
@@ -11319,6 +11418,8 @@ private:
         unsigned int * const m_numValidated;
         bool * const m_validated;
         std::unordered_map<std::string, RegexEngine>& m_regexesCache;
+        detail::DepthLimit * const m_depthLimit;
+        const size_t m_itemDepth;
     };
 
     /**
@@ -11422,7 +11523,9 @@ private:
                 std::set<std::string> *propertiesMatched,
                 bool *validated,
                 std::unordered_map<std::string, RegexEngine>& regexesCache,
-                bool strictNumbers)
+                bool strictNumbers,
+                detail::DepthLimit *depthLimit,
+                size_t memberDepth)
           : m_object(object),
             m_path(path),
             m_continueOnSuccess(continueOnSuccess),
@@ -11434,7 +11537,9 @@ private:
             m_results(results),
             m_propertiesMatched(propertiesMatched),
             m_validated(validated),
-            m_regexesCache(regexesCache) { }
+            m_regexesCache(regexesCache),
+            m_depthLimit(depthLimit),
+            m_memberDepth(memberDepth) { }
 
         template<typename StringType>
         bool operator()(const StringType &patternProperty, const Subschema *subschema) const
@@ -11469,7 +11574,8 @@ private:
                     });
 
                     // Recursively validate property's value
-                    ValidationVisitor validator(m.second, newPath, m_strictTypes, m_strictDateTime, m_results, m_regexesCache, m_strictNumbers);
+                    ValidationVisitor validator(m.second, newPath, m_strictTypes, m_strictDateTime, m_results, m_regexesCache, m_strictNumbers,
+                        m_depthLimit, m_memberDepth);
                     if (validator.validateSchema(*subschema)) {
                         continue;
                     }
@@ -11510,6 +11616,8 @@ private:
         std::set<std::string> * const m_propertiesMatched;
         bool * const m_validated;
         std::unordered_map<std::string, RegexEngine>& m_regexesCache;
+        detail::DepthLimit * const m_depthLimit;
+        const size_t m_memberDepth;
     };
 
     /**
@@ -11530,7 +11638,9 @@ private:
                 std::set<std::string> *propertiesMatched,
                 bool *validated,
                 std::unordered_map<std::string, RegexEngine>& regexesCache,
-                bool strictNumbers)
+                bool strictNumbers,
+                detail::DepthLimit *depthLimit,
+                size_t memberDepth)
           : m_object(object),
             m_path(path),
             m_continueOnSuccess(continueOnSuccess),
@@ -11542,7 +11652,9 @@ private:
             m_results(results),
             m_propertiesMatched(propertiesMatched),
             m_validated(validated),
-            m_regexesCache(regexesCache) { }
+            m_regexesCache(regexesCache),
+            m_depthLimit(depthLimit),
+            m_memberDepth(memberDepth) { }
 
         template<typename StringType>
         bool operator()(const StringType &propertyName, const Subschema *subschema) const
@@ -11565,7 +11677,8 @@ private:
             });
 
             // Recursively validate property's value
-            ValidationVisitor validator(itr->second, newPath, m_strictTypes, m_strictDateTime, m_results, m_regexesCache, m_strictNumbers);
+            ValidationVisitor validator(itr->second, newPath, m_strictTypes, m_strictDateTime, m_results, m_regexesCache, m_strictNumbers,
+                m_depthLimit, m_memberDepth);
             if (validator.validateSchema(*subschema)) {
                 return m_continueOnSuccess;
             }
@@ -11595,6 +11708,8 @@ private:
         std::set<std::string> * const m_propertiesMatched;
         bool * const m_validated;
         std::unordered_map<std::string, RegexEngine>& m_regexesCache;
+        detail::DepthLimit * const m_depthLimit;
+        const size_t m_memberDepth;
     };
 
     /**
@@ -11745,6 +11860,12 @@ private:
 
     /// Cached regex objects for pattern constraint
     std::unordered_map<std::string, RegexEngine>& m_regexesCache;
+
+    /// Optional pointer to the limit on the nesting depth of the target
+    detail::DepthLimit *m_depthLimit;
+
+    /// Number of arrays and objects that the target is nested in
+    size_t m_depth;
 };
 
 }  // namespace valijson
@@ -11789,6 +11910,9 @@ public:
         kPermissiveNumbers
     };
 
+    /// Default limit on the nesting depth of documents, see setMaxDepth()
+    static constexpr size_t kDefaultMaxDepth = 256;
+
     /**
      * @brief  Construct a Validator that uses strong type checking by default
      */
@@ -11796,6 +11920,7 @@ public:
       : strictTypes(true)
       , strictDateTime(true)
       , strictNumbers(false)
+      , maxDepth(kDefaultMaxDepth)
     { }
 
     /**
@@ -11810,7 +11935,28 @@ public:
       : strictTypes(typeCheckingMode == kStrongTypes)
       , strictDateTime(dateTimeMode == kStrictDateTime)
       , strictNumbers(numberMode == kStrictNumbers)
+      , maxDepth(kDefaultMaxDepth)
     { }
+
+    /**
+     * @brief  Set the limit on the nesting depth of documents
+     *
+     * Validation is recursive, so a deeply nested document could otherwise
+     * overflow the stack. A document fails to validate if the schema applies
+     * to a value that is nested in more than this number of arrays and
+     * objects. Values that the schema does not apply to are not checked.
+     *
+     * The stack space needed for each level depends on the schema, the
+     * compiler and its options. Use a lower limit for threads with a small
+     * stack.
+     *
+     * @param  depth  Maximum number of arrays and objects a value may be
+     *                nested in
+     */
+    void setMaxDepth(size_t depth)
+    {
+        maxDepth = depth;
+    }
 
     /**
      * @brief  Validate a JSON document and optionally return the results.
@@ -11835,6 +11981,8 @@ public:
     bool validate(const Subschema &schema, const AdapterType &target,
             ValidationResults *results)
     {
+        detail::DepthLimit depthLimit(maxDepth);
+
         // Construct a ValidationVisitor to perform validation at the root level
         ValidationVisitor<AdapterType, RegexEngine> v(
                 target,
@@ -11843,9 +11991,19 @@ public:
                 strictDateTime,
                 results,
                 regexesCache,
-                strictNumbers);
+                strictNumbers,
+                &depthLimit);
 
-        return v.validateSchema(schema);
+        const bool validated = v.validateSchema(schema);
+        if (depthLimit.exceeded) {
+            if (results) {
+                results->pushError(depthLimit.path, "Value exceeds the maximum nesting depth of " +
+                        std::to_string(maxDepth) + ".");
+            }
+            return false;
+        }
+
+        return validated;
     }
 
 private:
@@ -11858,6 +12016,9 @@ private:
 
     /// Require values that satisfy the number type to be finite
     bool strictNumbers;
+
+    /// Maximum number of arrays and objects that a value may be nested in
+    size_t maxDepth;
 
     /// Cached regex objects for pattern constraint. Key - pattern.
     std::unordered_map<std::string, RegexEngine> regexesCache;

@@ -37,6 +37,9 @@ public:
         kPermissiveNumbers
     };
 
+    /// Default limit on the nesting depth of documents, see setMaxDepth()
+    static constexpr size_t kDefaultMaxDepth = 256;
+
     /**
      * @brief  Construct a Validator that uses strong type checking by default
      */
@@ -44,6 +47,7 @@ public:
       : strictTypes(true)
       , strictDateTime(true)
       , strictNumbers(false)
+      , maxDepth(kDefaultMaxDepth)
     { }
 
     /**
@@ -58,7 +62,28 @@ public:
       : strictTypes(typeCheckingMode == kStrongTypes)
       , strictDateTime(dateTimeMode == kStrictDateTime)
       , strictNumbers(numberMode == kStrictNumbers)
+      , maxDepth(kDefaultMaxDepth)
     { }
+
+    /**
+     * @brief  Set the limit on the nesting depth of documents
+     *
+     * Validation is recursive, so a deeply nested document could otherwise
+     * overflow the stack. A document fails to validate if the schema applies
+     * to a value that is nested in more than this number of arrays and
+     * objects. Values that the schema does not apply to are not checked.
+     *
+     * The stack space needed for each level depends on the schema, the
+     * compiler and its options. Use a lower limit for threads with a small
+     * stack.
+     *
+     * @param  depth  Maximum number of arrays and objects a value may be
+     *                nested in
+     */
+    void setMaxDepth(size_t depth)
+    {
+        maxDepth = depth;
+    }
 
     /**
      * @brief  Validate a JSON document and optionally return the results.
@@ -83,6 +108,8 @@ public:
     bool validate(const Subschema &schema, const AdapterType &target,
             ValidationResults *results)
     {
+        detail::DepthLimit depthLimit(maxDepth);
+
         // Construct a ValidationVisitor to perform validation at the root level
         ValidationVisitor<AdapterType, RegexEngine> v(
                 target,
@@ -91,9 +118,19 @@ public:
                 strictDateTime,
                 results,
                 regexesCache,
-                strictNumbers);
+                strictNumbers,
+                &depthLimit);
 
-        return v.validateSchema(schema);
+        const bool validated = v.validateSchema(schema);
+        if (depthLimit.exceeded) {
+            if (results) {
+                results->pushError(depthLimit.path, "Value exceeds the maximum nesting depth of " +
+                        std::to_string(maxDepth) + ".");
+            }
+            return false;
+        }
+
+        return validated;
     }
 
 private:
@@ -106,6 +143,9 @@ private:
 
     /// Require values that satisfy the number type to be finite
     bool strictNumbers;
+
+    /// Maximum number of arrays and objects that a value may be nested in
+    size_t maxDepth;
 
     /// Cached regex objects for pattern constraint. Key - pattern.
     std::unordered_map<std::string, RegexEngine> regexesCache;
