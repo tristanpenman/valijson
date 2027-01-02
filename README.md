@@ -159,6 +159,17 @@ Validator validator(Validator::kStrongTypes, Validator::kStrictDateTime,
 
 Note: The nlohmann/json and yaml-cpp adapters preserve native NaN and infinities as numbers. These values fail `"type": "null"` in both modes. This is a minor inconsistency with how nlohmann/json serializes them with `dump()` - it writes JSON `null` for any NaN or infinity. Parsing that output produces actual null values that satisfy `"type": "null"`.
 
+### Nesting Depth
+
+Validation is recursive, so a document that is nested deeply enough could otherwise overflow the stack. A document fails to validate if the schema applies to a value that is nested in more than 256 arrays and objects. The limit can be changed:
+
+```cpp
+Validator validator;
+validator.setMaxDepth(1000);
+```
+
+The stack space needed for each level depends on the schema, the compiler and its options. Use a lower limit to validate documents in threads with a small stack.
+
 ## Regular Expression Engine
 
 When enforcing a 'pattern' property, a regular expression engine is used. By default, the default regular expression (`DefaultRegexEngine`) uses `std::regex`.
