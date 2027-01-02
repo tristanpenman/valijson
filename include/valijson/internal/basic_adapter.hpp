@@ -8,6 +8,7 @@
 
 #include <valijson/internal/adapter.hpp>
 #include <valijson/internal/double_parser.hpp>
+#include <valijson/internal/number.hpp>
 #include <valijson/exceptions.hpp>
 
 namespace valijson {
@@ -517,13 +518,9 @@ public:
         } else if (isBool() || (!strict && maybeBool())) {
             return (other.isBool() || (!strict && other.maybeBool())) && other.asBool() == asBool();
         } else if (isNumber() && strict) {
-            double thisNumber, otherNumber;
-            return other.isNumber() && getNumber(thisNumber) && other.getNumber(otherNumber) &&
-                thisNumber == otherNumber;
+            return other.isNumber() && numberEqualTo(other);
         } else if (!strict && maybeDouble()) {
-            double thisDouble, otherDouble;
-            return other.maybeDouble() && asDouble(thisDouble) && other.asDouble(otherDouble) &&
-                thisDouble == otherDouble;
+            return other.maybeDouble() && numberEqualTo(other);
         } else if (!strict && maybeInteger()) {
             int64_t thisInteger, otherInteger;
             return other.maybeInteger() && asInteger(thisInteger) && other.asInteger(otherInteger) &&
@@ -889,6 +886,15 @@ public:
     }
 
 protected:
+
+    /// Returns true if this value and @p other can both be read as numbers,
+    /// and the numbers are equal. Integers are compared without rounding.
+    bool numberEqualTo(const Adapter &other) const
+    {
+        internal::Number thisNumber(0.0), otherNumber(0.0);
+        return internal::readNumber(*this, thisNumber) &&
+            internal::readNumber(other, otherNumber) && thisNumber == otherNumber;
+    }
 
     const ValueType m_value;
 };

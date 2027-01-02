@@ -12,6 +12,7 @@
 #include <valijson/internal/debug.hpp>
 #include <valijson/internal/json_pointer.hpp>
 #include <valijson/internal/json_reference.hpp>
+#include <valijson/internal/number.hpp>
 #include <valijson/internal/uri.hpp>
 #include <valijson/constraint_builder.hpp>
 #include <valijson/schema.hpp>
@@ -2034,11 +2035,11 @@ private:
     {
         constraints::MaximumConstraint constraint;
         {
-            double maximum = 0;
-            if (!node.asDouble(maximum)) {
+            internal::Number maximum(0.0);
+            if (!internal::readNumber(node, maximum)) {
                 throwRuntimeError("Expected numeric value for maximum constraint.");
             }
-            constraint.setMaximum(maximum);
+            constraint.setMaximumNumber(maximum);
         }
 
         if (exclusiveMaximum) {
@@ -2063,11 +2064,11 @@ private:
     constraints::MaximumConstraint makeMaximumConstraintExclusive(const AdapterType &node)
     {
         constraints::MaximumConstraint constraint;
-        double maximum = 0;
-        if (!node.asDouble(maximum)) {
+        internal::Number maximum(0.0);
+        if (!internal::readNumber(node, maximum)) {
             throwRuntimeError("Expected numeric value for exclusiveMaximum constraint.");
         }
-        constraint.setMaximum(maximum);
+        constraint.setMaximumNumber(maximum);
         constraint.setExclusiveMaximum(true);
         return constraint;
     }
@@ -2165,11 +2166,11 @@ private:
     {
         constraints::MinimumConstraint constraint;
         {
-            double minimum = 0;
-            if (!node.asDouble(minimum)) {
+            internal::Number minimum(0.0);
+            if (!internal::readNumber(node, minimum)) {
                 throwRuntimeError("Expected numeric value for minimum constraint.");
             }
-            constraint.setMinimum(minimum);
+            constraint.setMinimumNumber(minimum);
         }
 
         if (exclusiveMinimum) {
@@ -2194,11 +2195,11 @@ private:
     constraints::MinimumConstraint makeMinimumConstraintExclusive(const AdapterType &node)
     {
         constraints::MinimumConstraint constraint;
-        double minimum = 0;
-        if (!node.asDouble(minimum)) {
+        internal::Number minimum(0.0);
+        if (!internal::readNumber(node, minimum)) {
             throwRuntimeError("Expected numeric value for exclusiveMinimum constraint.");
         }
-        constraint.setMinimum(minimum);
+        constraint.setMinimumNumber(minimum);
         constraint.setExclusiveMinimum(true);
         return constraint;
     }

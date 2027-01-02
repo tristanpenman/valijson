@@ -24,6 +24,7 @@
 #include <valijson/constraints/basic_constraint.hpp>
 #include <valijson/internal/custom_allocator.hpp>
 #include <valijson/internal/frozen_value.hpp>
+#include <valijson/internal/number.hpp>
 #include <valijson/schema.hpp>
 #include <valijson/exceptions.hpp>
 #include <valijson/validation_results.hpp>
@@ -549,16 +550,27 @@ public:
 
     double getMaximum() const
     {
-        return m_maximum;
+        return m_maximum.getDouble();
     }
 
     void setMaximum(double newMaximum)
+    {
+        m_maximum = internal::Number(newMaximum);
+    }
+
+    /// Returns the maximum without rounding it to a double
+    const internal::Number & getMaximumNumber() const
+    {
+        return m_maximum;
+    }
+
+    void setMaximumNumber(const internal::Number &newMaximum)
     {
         m_maximum = newMaximum;
     }
 
 private:
-    double m_maximum;
+    internal::Number m_maximum;
     bool m_exclusiveMaximum;
 };
 
@@ -670,16 +682,27 @@ public:
 
     double getMinimum() const
     {
-        return m_minimum;
+        return m_minimum.getDouble();
     }
 
     void setMinimum(double newMinimum)
+    {
+        m_minimum = internal::Number(newMinimum);
+    }
+
+    /// Returns the minimum without rounding it to a double
+    const internal::Number & getMinimumNumber() const
+    {
+        return m_minimum;
+    }
+
+    void setMinimumNumber(const internal::Number &newMinimum)
     {
         m_minimum = newMinimum;
     }
 
 private:
-    double m_minimum;
+    internal::Number m_minimum;
     bool m_exclusiveMinimum;
 };
 

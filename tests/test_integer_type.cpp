@@ -139,6 +139,78 @@ TEST_F(TestIntegerType, MultipleOfKeepsLargeIntegerDivisorExact)
     EXPECT_TRUE(Validator().validate(powerOfTwoSchema, RapidJsonAdapter(document), nullptr));
 }
 
+TEST_F(TestIntegerType, LargeIntegersAreComparedExactly)
+{
+    const struct {
+        const char *schema;
+        const char *valid;
+        const char *invalid;
+    } cases[] = {
+        {R"({"const": 1234567890123456789})", "1234567890123456789", "1234567890123456790"},
+        {R"({"enum": [1234567890123456789]})", "1234567890123456789", "1234567890123456700"},
+        {R"({"maximum": 9007199254740992})", "9007199254740992", "9007199254740993"},
+        {R"({"minimum": 9007199254740993})", "9007199254740993", "9007199254740992"},
+        {R"({"exclusiveMaximum": 9007199254740993})", "9007199254740992", "9007199254740993"},
+        {R"({"exclusiveMinimum": 9007199254740992})", "9007199254740993", "9007199254740992"},
+
+        // INT64_MAX rounds up to 2^63 when converted to double
+        {R"({"maximum": 9223372036854775807})", "9223372036854775807", "9223372036854775808.0"},
+        {R"({"minimum": 9223372036854775808.0})", "9223372036854775808.0", "9223372036854775807"},
+        {R"({"const": 9223372036854775808.0})", "9223372036854775808.0", "9223372036854775807"},
+
+        // Integers and doubles with the same value are still equal
+        {R"({"const": 1})", "1.0", "1.5"},
+        {R"({"const": 0})", "-0.0", "0.5"},
+        {R"({"const": -9223372036854775808})", "-9223372036854775808.0", "-9223372036854775807"},
+        {R"({"maximum": 1.5})", "1", "2"},
+        {R"({"minimum": -1.5})", "-1", "-2"},
+    };
+
+    Validator strong(Validator::kStrongTypes);
+    Validator weak(Validator::kWeakTypes);
+    for (const auto &testCase : cases) {
+        SCOPED_TRACE(testCase.schema);
+        rapidjson::Document schemaDocument;
+        schemaDocument.Parse(testCase.schema);
+        ASSERT_FALSE(schemaDocument.HasParseError());
+        Schema schema;
+        SchemaParser().populateSchema(RapidJsonAdapter(schemaDocument), schema);
+
+        rapidjson::Document document;
+        const RapidJsonAdapter target(document);
+        document.Parse(testCase.valid);
+        EXPECT_TRUE(strong.validate(schema, target, nullptr));
+        EXPECT_TRUE(weak.validate(schema, target, nullptr));
+
+        document.Parse(testCase.invalid);
+        EXPECT_FALSE(strong.validate(schema, target, nullptr));
+        EXPECT_FALSE(weak.validate(schema, target, nullptr));
+
+        // Weak types also read numbers from strings
+        document.SetString(testCase.valid, document.GetAllocator());
+        EXPECT_TRUE(weak.validate(schema, target, nullptr));
+        document.SetString(testCase.invalid, document.GetAllocator());
+        EXPECT_FALSE(weak.validate(schema, target, nullptr));
+    }
+}
+
+TEST_F(TestIntegerType, LargeIntegerLimitsAreReportedExactly)
+{
+    rapidjson::Document schemaDocument;
+    schemaDocument.Parse(R"({"minimum": 9007199254740993})");
+    Schema schema;
+    SchemaParser().populateSchema(RapidJsonAdapter(schemaDocument), schema);
+
+    rapidjson::Document document;
+    document.Parse("9007199254740992");
+    valijson::ValidationResults results;
+    EXPECT_FALSE(Validator().validate(schema, RapidJsonAdapter(document), &results));
+
+    valijson::ValidationResults::Error error;
+    ASSERT_TRUE(results.popError(error));
+    EXPECT_EQ("Expected number greater than or equal to 9007199254740993", error.description);
+}
+
 TEST_F(TestIntegerType, StrictNumbersRequireFiniteValues)
 {
     rapidjson::Document schemaDocument;

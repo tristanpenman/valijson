@@ -622,6 +622,149 @@ inline bool parseDouble(const std::string &input, double &result)
 #include <cmath>
 #include <cstdint>
 #include <limits>
+#include <string>
+
+namespace valijson {
+namespace internal {
+
+/**
+ * @brief  A JSON number that can be compared without losing integer precision
+ *
+ * A double cannot represent every integer above 2^53, so integers must not be
+ * converted to double in order to compare them. This class stores a number as
+ * an int64_t whenever its value is an integer in that range, including when it
+ * was given as a double, such as 1.0. Any other number is stored as a double.
+ *
+ * As with doubles, comparisons that involve NaN are always false.
+ */
+class Number
+{
+public:
+    explicit Number(int64_t value)
+      : m_isInteger(true),
+        m_integer(value),
+        m_double(static_cast<double>(value)) { }
+
+    explicit Number(double value)
+      : m_isInteger(false),
+        m_integer(0),
+        m_double(value)
+    {
+        if (value >= -int64UpperBound() && value < int64UpperBound() &&
+                std::trunc(value) == value) {
+            m_isInteger = true;
+            m_integer = static_cast<int64_t>(value);
+        }
+    }
+
+    bool isInteger() const
+    {
+        return m_isInteger;
+    }
+
+    /// Returns the exact value if isInteger() is true, or zero otherwise
+    int64_t getInteger() const
+    {
+        return m_integer;
+    }
+
+    /// Returns the value as a double, which may have been rounded
+    double getDouble() const
+    {
+        return m_double;
+    }
+
+    bool operator==(const Number &other) const
+    {
+        if (m_isInteger != other.m_isInteger) {
+            return false;
+        }
+
+        return m_isInteger ? m_integer == other.m_integer : m_double == other.m_double;
+    }
+
+    bool operator<(const Number &other) const
+    {
+        if (m_isInteger && other.m_isInteger) {
+            return m_integer < other.m_integer;
+        }
+
+        // INT64_MAX rounds up to 2^63 when converted to double, but it is less
+        // than any double from 2^63 upwards. In all other cases, rounding the
+        // integer does not change its order relative to a number that is not
+        // an integer, or that is outside the range of int64_t.
+        if (m_isInteger && other.m_double >= int64UpperBound()) {
+            return true;
+        }
+
+        return m_double < other.m_double;
+    }
+
+    /// Formats the value as std::to_string(double) does, unless the value is
+    /// an integer that would be rounded
+    std::string toString() const
+    {
+        if (m_isInteger && !(Number(m_double) == *this)) {
+            return std::to_string(m_integer);
+        }
+
+        return std::to_string(m_double);
+    }
+
+private:
+    /// 2^63, which is one past INT64_MAX, and can be represented exactly
+    static double int64UpperBound()
+    {
+        return -static_cast<double>(std::numeric_limits<int64_t>::min());
+    }
+
+    bool m_isInteger;
+    int64_t m_integer;
+    double m_double;
+};
+
+/**
+ * @brief   Read a number from an adapter, without rounding integers
+ *
+ * This succeeds for the same values as asDouble(), so strings that contain a
+ * number are converted. Integers that do not fit in an int64_t are read as
+ * doubles, if the adapter supports that.
+ *
+ * @param   value   Adapter to read from
+ * @param   result  Number to assign the value to
+ *
+ * @returns  true if the value could be read, false otherwise
+ */
+template<typename AdapterType>
+bool readNumber(const AdapterType &value, Number &result)
+{
+    int64_t i = 0;
+    if (value.isInteger() && value.getInteger(i)) {
+        result = Number(i);
+        return true;
+    }
+
+    double d = 0.0;
+    if (!value.asDouble(d)) {
+        return false;
+    }
+
+    if (value.isString() && value.asInteger(i)) {
+        result = Number(i);
+    } else {
+        result = Number(d);
+    }
+
+    return true;
+}
+
+}  // namespace internal
+}  // namespace valijson
+#pragma once
+
+#include <cmath>
+#include <cstdint>
+#include <limits>
 #include <optional>
 #include <sstream>
 
@@ -1133,13 +1276,9 @@ public:
         } else if (isBool() || (!strict && maybeBool())) {
             return (other.isBool() || (!strict && other.maybeBool())) && other.asBool() == asBool();
         } else if (isNumber() && strict) {
-            double thisNumber, otherNumber;
-            return other.isNumber() && getNumber(thisNumber) && other.getNumber(otherNumber) &&
-                thisNumber == otherNumber;
+            return other.isNumber() && numberEqualTo(other);
         } else if (!strict && maybeDouble()) {
-            double thisDouble, otherDouble;
-            return other.maybeDouble() && asDouble(thisDouble) && other.asDouble(otherDouble) &&
-                thisDouble == otherDouble;
+            return other.maybeDouble() && numberEqualTo(other);
         } else if (!strict && maybeInteger()) {
             int64_t thisInteger, otherInteger;
             return other.maybeInteger() && asInteger(thisInteger) && other.asInteger(otherInteger) &&
@@ -1505,6 +1644,15 @@ public:
     }
 
 protected:
+
+    /// Returns true if this value and @p other can both be read as numbers,
+    /// and the numbers are equal. Integers are compared without rounding.
+    bool numberEqualTo(const Adapter &other) const
+    {
+        internal::Number thisNumber(0.0), otherNumber(0.0);
+        return internal::readNumber(*this, thisNumber) &&
+            internal::readNumber(other, otherNumber) && thisNumber == otherNumber;
+    }
 
     const ValueType m_value;
 };
@@ -5248,16 +5396,27 @@ public:
 
     double getMaximum() const
     {
-        return m_maximum;
+        return m_maximum.getDouble();
     }
 
     void setMaximum(double newMaximum)
+    {
+        m_maximum = internal::Number(newMaximum);
+    }
+
+    /// Returns the maximum without rounding it to a double
+    const internal::Number & getMaximumNumber() const
+    {
+        return m_maximum;
+    }
+
+    void setMaximumNumber(const internal::Number &newMaximum)
     {
         m_maximum = newMaximum;
     }
 
 private:
-    double m_maximum;
+    internal::Number m_maximum;
     bool m_exclusiveMaximum;
 };
 
@@ -5369,16 +5528,27 @@ public:
 
     double getMinimum() const
     {
-        return m_minimum;
+        return m_minimum.getDouble();
     }
 
     void setMinimum(double newMinimum)
+    {
+        m_minimum = internal::Number(newMinimum);
+    }
+
+    /// Returns the minimum without rounding it to a double
+    const internal::Number & getMinimumNumber() const
+    {
+        return m_minimum;
+    }
+
+    void setMinimumNumber(const internal::Number &newMinimum)
     {
         m_minimum = newMinimum;
     }
 
 private:
-    double m_minimum;
+    internal::Number m_minimum;
     bool m_exclusiveMinimum;
 };
 
@@ -8047,11 +8217,11 @@ private:
     {
         constraints::MaximumConstraint constraint;
         {
-            double maximum = 0;
-            if (!node.asDouble(maximum)) {
+            internal::Number maximum(0.0);
+            if (!internal::readNumber(node, maximum)) {
                 throwRuntimeError("Expected numeric value for maximum constraint.");
             }
-            constraint.setMaximum(maximum);
+            constraint.setMaximumNumber(maximum);
         }
 
         if (exclusiveMaximum) {
@@ -8076,11 +8246,11 @@ private:
     constraints::MaximumConstraint makeMaximumConstraintExclusive(const AdapterType &node)
     {
         constraints::MaximumConstraint constraint;
-        double maximum = 0;
-        if (!node.asDouble(maximum)) {
+        internal::Number maximum(0.0);
+        if (!internal::readNumber(node, maximum)) {
             throwRuntimeError("Expected numeric value for exclusiveMaximum constraint.");
         }
-        constraint.setMaximum(maximum);
+        constraint.setMaximumNumber(maximum);
         constraint.setExclusiveMaximum(true);
         return constraint;
     }
@@ -8178,11 +8348,11 @@ private:
     {
         constraints::MinimumConstraint constraint;
         {
-            double minimum = 0;
-            if (!node.asDouble(minimum)) {
+            internal::Number minimum(0.0);
+            if (!internal::readNumber(node, minimum)) {
                 throwRuntimeError("Expected numeric value for minimum constraint.");
             }
-            constraint.setMinimum(minimum);
+            constraint.setMinimumNumber(minimum);
         }
 
         if (exclusiveMinimum) {
@@ -8207,11 +8377,11 @@ private:
     constraints::MinimumConstraint makeMinimumConstraintExclusive(const AdapterType &node)
     {
         constraints::MinimumConstraint constraint;
-        double minimum = 0;
-        if (!node.asDouble(minimum)) {
+        internal::Number minimum(0.0);
+        if (!internal::readNumber(node, minimum)) {
             throwRuntimeError("Expected numeric value for exclusiveMinimum constraint.");
         }
-        constraint.setMinimum(minimum);
+        constraint.setMinimumNumber(minimum);
         constraint.setExclusiveMinimum(true);
         return constraint;
     }
@@ -9935,22 +10105,22 @@ public:
             return true;
         }
 
-        double value = 0.;
-        if (!m_target.asDouble(value)) {
+        internal::Number value(0.0);
+        if (!internal::readNumber(m_target, value)) {
             if (m_results) {
                 m_results->pushError(m_path, "Value could not be converted to a number to check the maximum constraint");
             }
             return false;
         }
 
-        if (m_strictNumbers && !std::isfinite(value)) {
+        if (m_strictNumbers && !std::isfinite(value.getDouble())) {
             return true;
         }
 
-        const double maximum = constraint.getMaximum();
+        const internal::Number &maximum = constraint.getMaximumNumber();
         const bool exclusive = constraint.getExclusiveMaximum();
-        const bool violatesBound = std::isnan(value) ||
-                (exclusive ? value >= maximum : value > maximum);
+        const bool violatesBound = std::isnan(value.getDouble()) ||
+                maximum < value || (exclusive && value == maximum);
         if (!violatesBound) {
             return true;
         }
@@ -9958,7 +10128,7 @@ public:
         if (m_results) {
             const char *message = exclusive ? "Expected number less than "
                                             : "Expected number less than or equal to ";
-            m_results->pushError(m_path, message + std::to_string(maximum));
+            m_results->pushError(m_path, message + maximum.toString());
         }
         return false;
     }
@@ -10058,22 +10228,22 @@ public:
             return true;
         }
 
-        double value = 0.;
-        if (!m_target.asDouble(value)) {
+        internal::Number value(0.0);
+        if (!internal::readNumber(m_target, value)) {
             if (m_results) {
                 m_results->pushError(m_path, "Value could not be converted to a number to check the minimum constraint");
             }
             return false;
         }
 
-        if (m_strictNumbers && !std::isfinite(value)) {
+        if (m_strictNumbers && !std::isfinite(value.getDouble())) {
             return true;
         }
 
-        const double minimum = constraint.getMinimum();
+        const internal::Number &minimum = constraint.getMinimumNumber();
         const bool exclusive = constraint.getExclusiveMinimum();
-        const bool violatesBound = std::isnan(value) ||
-                (exclusive ? value <= minimum : value < minimum);
+        const bool violatesBound = std::isnan(value.getDouble()) ||
+                value < minimum || (exclusive && value == minimum);
         if (!violatesBound) {
             return true;
         }
@@ -10081,7 +10251,7 @@ public:
         if (m_results) {
             const char *message = exclusive ? "Expected number greater than "
                                             : "Expected number greater than or equal to ";
-            m_results->pushError(m_path, message + std::to_string(minimum));
+            m_results->pushError(m_path, message + minimum.toString());
         }
         return false;
     }
@@ -10694,9 +10864,9 @@ public:
         // exact comparison.
         //
         // The digest mirrors the strict equalTo() semantics of
-        // BasicAdapter: null, bool, number (compared as double, so 1 and
-        // 1.0 are equal and -0.0 equals 0.0), string, array (ordered) and
-        // object (member order ignored). Elements that cannot be digested
+        // BasicAdapter: null, bool, number (1 and 1.0 are equal and -0.0
+        // equals 0.0, but integers are not rounded), string, array (ordered)
+        // and object (member order ignored). Elements that cannot be digested
         // unambiguously -- values matching more than one type category
         // (weakly typed adapters), duplicate object keys, non-scalar
         // object keys (which some adapters cannot present as strings),
@@ -10846,17 +11016,21 @@ public:
                 }
 
                 case kNumber: {
-                    double number = 0.0;
-                    if (!value.getNumber(number)) {
+                    internal::Number number(0.0);
+                    if (!internal::readNumber(value, number)) {
                         return false;
                     }
-                    if (std::isnan(number)) {
+                    if (number.isInteger()) {
+                        hasher.update('i');
+                        hasher.updateU64(static_cast<uint64_t>(number.getInteger()));
+                        break;
+                    }
+                    const double real = number.getDouble();
+                    if (std::isnan(real)) {
                         containsNaN = true;
-                    } else if (number == 0.0) {
-                        number = 0.0; // normalise -0.0
                     }
                     uint64_t bits = 0;
-                    std::memcpy(&bits, &number, sizeof(bits));
+                    std::memcpy(&bits, &real, sizeof(bits));
                     hasher.update('d');
                     hasher.updateU64(bits);
                     break;

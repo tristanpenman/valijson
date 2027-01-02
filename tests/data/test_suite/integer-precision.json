@@ -1,0 +1,263 @@
+{
+    "tests": [
+        {
+            "description": "enum with a large integer",
+            "schema": {
+                "enum": [1234567890123456789]
+            },
+            "tests": [
+                {
+                    "description": "the same integer is valid",
+                    "data": 1234567890123456789,
+                    "valid": true
+                },
+                {
+                    "description": "the next integer is invalid",
+                    "data": 1234567890123456790,
+                    "valid": false
+                },
+                {
+                    "description": "the previous integer is invalid",
+                    "data": 1234567890123456788,
+                    "valid": false
+                }
+            ]
+        },
+        {
+            "description": "enum with an object that contains a large integer",
+            "schema": {
+                "enum": [{"id": [1234567890123456789]}]
+            },
+            "tests": [
+                {
+                    "description": "the same integer is valid",
+                    "data": {"id": [1234567890123456789]},
+                    "valid": true
+                },
+                {
+                    "description": "the next integer is invalid",
+                    "data": {"id": [1234567890123456790]},
+                    "valid": false
+                }
+            ]
+        },
+        {
+            "description": "const with a large integer",
+            "compatibility": "6",
+            "schema": {
+                "const": -9007199254740993
+            },
+            "tests": [
+                {
+                    "description": "the same integer is valid",
+                    "data": -9007199254740993,
+                    "valid": true
+                },
+                {
+                    "description": "the next integer is invalid",
+                    "data": -9007199254740992,
+                    "valid": false
+                },
+                {
+                    "description": "the next integer with a zero fraction is invalid",
+                    "data": -9007199254740992.0,
+                    "valid": false
+                }
+            ]
+        },
+        {
+            "description": "const with an integer that a double can represent",
+            "compatibility": "6",
+            "schema": {
+                "const": 9007199254740992
+            },
+            "tests": [
+                {
+                    "description": "the same integer is valid",
+                    "data": 9007199254740992,
+                    "valid": true
+                },
+                {
+                    "description": "the same integer with a zero fraction is valid",
+                    "data": 9007199254740992.0,
+                    "valid": true
+                },
+                {
+                    "description": "the next integer is invalid",
+                    "data": 9007199254740993,
+                    "valid": false
+                }
+            ]
+        },
+        {
+            "description": "maximum with a large integer",
+            "schema": {
+                "maximum": 9007199254740992
+            },
+            "tests": [
+                {
+                    "description": "the maximum is valid",
+                    "data": 9007199254740992,
+                    "valid": true
+                },
+                {
+                    "description": "one above the maximum is invalid",
+                    "data": 9007199254740993,
+                    "valid": false
+                }
+            ]
+        },
+        {
+            "description": "maximum with the largest 64-bit integer",
+            "schema": {
+                "maximum": 9223372036854775807
+            },
+            "tests": [
+                {
+                    "description": "the maximum is valid",
+                    "data": 9223372036854775807,
+                    "valid": true
+                },
+                {
+                    "description": "the double above the maximum is invalid",
+                    "data": 9223372036854775808.0,
+                    "valid": false
+                }
+            ]
+        },
+        {
+            "description": "minimum with a large integer",
+            "schema": {
+                "minimum": 9007199254740993
+            },
+            "tests": [
+                {
+                    "description": "the minimum is valid",
+                    "data": 9007199254740993,
+                    "valid": true
+                },
+                {
+                    "description": "one below the minimum is invalid",
+                    "data": 9007199254740992,
+                    "valid": false
+                },
+                {
+                    "description": "a double below the minimum is invalid",
+                    "data": 9007199254740992.0,
+                    "valid": false
+                },
+                {
+                    "description": "a double above the minimum is valid",
+                    "data": 9007199254740994.0,
+                    "valid": true
+                }
+            ]
+        },
+        {
+            "description": "exclusiveMaximum with a large integer (boolean)",
+            "compatibility": "<=4",
+            "schema": {
+                "maximum": 9007199254740992,
+                "exclusiveMaximum": true
+            },
+            "tests": [
+                {
+                    "description": "one below the limit is valid",
+                    "data": 9007199254740991,
+                    "valid": true
+                },
+                {
+                    "description": "the limit is invalid",
+                    "data": 9007199254740992,
+                    "valid": false
+                }
+            ]
+        },
+        {
+            "description": "exclusiveMinimum with a large integer (boolean)",
+            "compatibility": "<=4",
+            "schema": {
+                "minimum": 9007199254740992,
+                "exclusiveMinimum": true
+            },
+            "tests": [
+                {
+                    "description": "one above the limit is valid",
+                    "data": 9007199254740993,
+                    "valid": true
+                },
+                {
+                    "description": "the limit is invalid",
+                    "data": 9007199254740992,
+                    "valid": false
+                }
+            ]
+        },
+        {
+            "description": "exclusiveMaximum with a large integer",
+            "compatibility": "6",
+            "schema": {
+                "exclusiveMaximum": 9007199254740992
+            },
+            "tests": [
+                {
+                    "description": "one below the limit is valid",
+                    "data": 9007199254740991,
+                    "valid": true
+                },
+                {
+                    "description": "the limit is invalid",
+                    "data": 9007199254740992,
+                    "valid": false
+                }
+            ]
+        },
+        {
+            "description": "exclusiveMinimum with a large integer",
+            "compatibility": "6",
+            "schema": {
+                "exclusiveMinimum": 9007199254740992
+            },
+            "tests": [
+                {
+                    "description": "one above the limit is valid",
+                    "data": 9007199254740993,
+                    "valid": true
+                },
+                {
+                    "description": "the limit is invalid",
+                    "data": 9007199254740992,
+                    "valid": false
+                }
+            ]
+        },
+        {
+            "description": "uniqueItems with large integers",
+            "schema": {
+                "uniqueItems": true
+            },
+            "tests": [
+                {
+                    "description": "neighbouring integers are unique",
+                    "data": [9007199254740992, 9007199254740993],
+                    "valid": true
+                },
+                {
+                    "description": "equal integers are not unique",
+                    "data": [9007199254740993, 9007199254740993],
+                    "valid": false
+                },
+                {
+                    "description": "an integer and the same integer with a zero fraction are not unique",
+                    "data": [9007199254740992, 9007199254740992.0],
+                    "valid": false
+                },
+                {
+                    "description": "an integer and its neighbour with a zero fraction are unique",
+                    "data": [9007199254740993, 9007199254740992.0],
+                    "valid": true
+                }
+            ]
+        }
+    ]
+}
