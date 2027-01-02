@@ -15,6 +15,7 @@
 #include <valijson/internal/hostname.hpp>
 #include <valijson/internal/ip_address.hpp>
 #include <valijson/internal/json_pointer.hpp>
+#include <valijson/internal/number.hpp>
 #include <valijson/internal/regex.hpp>
 #include <valijson/internal/uri.hpp>
 #include <valijson/internal/uri_template.hpp>
@@ -724,22 +725,22 @@ public:
             return true;
         }
 
-        double value = 0.;
-        if (!m_target.asDouble(value)) {
+        internal::Number value(0.0);
+        if (!internal::readNumber(m_target, value)) {
             if (m_results) {
                 m_results->pushError(m_path, "Value could not be converted to a number to check the maximum constraint");
             }
             return false;
         }
 
-        if (m_strictNumbers && !std::isfinite(value)) {
+        if (m_strictNumbers && !std::isfinite(value.getDouble())) {
             return true;
         }
 
-        const double maximum = constraint.getMaximum();
+        const internal::Number &maximum = constraint.getMaximumNumber();
         const bool exclusive = constraint.getExclusiveMaximum();
-        const bool violatesBound = std::isnan(value) ||
-                (exclusive ? value >= maximum : value > maximum);
+        const bool violatesBound = std::isnan(value.getDouble()) ||
+                maximum < value || (exclusive && value == maximum);
         if (!violatesBound) {
             return true;
         }
@@ -747,7 +748,7 @@ public:
         if (m_results) {
             const char *message = exclusive ? "Expected number less than "
                                             : "Expected number less than or equal to ";
-            m_results->pushError(m_path, message + std::to_string(maximum));
+            m_results->pushError(m_path, message + maximum.toString());
         }
         return false;
     }
@@ -847,22 +848,22 @@ public:
             return true;
         }
 
-        double value = 0.;
-        if (!m_target.asDouble(value)) {
+        internal::Number value(0.0);
+        if (!internal::readNumber(m_target, value)) {
             if (m_results) {
                 m_results->pushError(m_path, "Value could not be converted to a number to check the minimum constraint");
             }
             return false;
         }
 
-        if (m_strictNumbers && !std::isfinite(value)) {
+        if (m_strictNumbers && !std::isfinite(value.getDouble())) {
             return true;
         }
 
-        const double minimum = constraint.getMinimum();
+        const internal::Number &minimum = constraint.getMinimumNumber();
         const bool exclusive = constraint.getExclusiveMinimum();
-        const bool violatesBound = std::isnan(value) ||
-                (exclusive ? value <= minimum : value < minimum);
+        const bool violatesBound = std::isnan(value.getDouble()) ||
+                value < minimum || (exclusive && value == minimum);
         if (!violatesBound) {
             return true;
         }
@@ -870,7 +871,7 @@ public:
         if (m_results) {
             const char *message = exclusive ? "Expected number greater than "
                                             : "Expected number greater than or equal to ";
-            m_results->pushError(m_path, message + std::to_string(minimum));
+            m_results->pushError(m_path, message + minimum.toString());
         }
         return false;
     }
@@ -1483,9 +1484,9 @@ public:
         // exact comparison.
         //
         // The digest mirrors the strict equalTo() semantics of
-        // BasicAdapter: null, bool, number (compared as double, so 1 and
-        // 1.0 are equal and -0.0 equals 0.0), string, array (ordered) and
-        // object (member order ignored). Elements that cannot be digested
+        // BasicAdapter: null, bool, number (1 and 1.0 are equal and -0.0
+        // equals 0.0, but integers are not rounded), string, array (ordered)
+        // and object (member order ignored). Elements that cannot be digested
         // unambiguously -- values matching more than one type category
         // (weakly typed adapters), duplicate object keys, non-scalar
         // object keys (which some adapters cannot present as strings),
@@ -1635,17 +1636,21 @@ public:
                 }
 
                 case kNumber: {
-                    double number = 0.0;
-                    if (!value.getNumber(number)) {
+                    internal::Number number(0.0);
+                    if (!internal::readNumber(value, number)) {
                         return false;
                     }
-                    if (std::isnan(number)) {
+                    if (number.isInteger()) {
+                        hasher.update('i');
+                        hasher.updateU64(static_cast<uint64_t>(number.getInteger()));
+                        break;
+                    }
+                    const double real = number.getDouble();
+                    if (std::isnan(real)) {
                         containsNaN = true;
-                    } else if (number == 0.0) {
-                        number = 0.0; // normalise -0.0
                     }
                     uint64_t bits = 0;
-                    std::memcpy(&bits, &number, sizeof(bits));
+                    std::memcpy(&bits, &real, sizeof(bits));
                     hasher.update('d');
                     hasher.updateU64(bits);
                     break;

@@ -228,6 +228,7 @@ const std::vector<const char *> kLocalTestFiles = {
     "draft6-draft7-features.json",
     "id-anchor-base-uri.json",
     "integer-multiple-of.json",
+    "integer-precision.json",
 };
 
 //
@@ -427,6 +428,12 @@ constexpr KnownFailure kKnownFailures[] = {
     // json11 does not distinguish a number such as 1.0 from the integer 1
     { 3, "optional/zero-terminated-floats.json", nullptr, nullptr, "Json11Adapter" },
     { 4, "optional/zero-terminated-floats.json", nullptr, nullptr, "Json11Adapter" },
+
+    // json11 stores every number as a double, which rounds large integers
+    { 3, "integer-precision.json", nullptr, nullptr, "Json11Adapter" },
+    { 4, "integer-precision.json", nullptr, nullptr, "Json11Adapter" },
+    { 6, "integer-precision.json", nullptr, nullptr, "Json11Adapter" },
+    { 7, "integer-precision.json", nullptr, nullptr, "Json11Adapter" },
 
     // 'contentEncoding' and 'contentMediaType' are not validated
     { 7, "optional/content.json", "validation of binary string-encoding", "an invalid base64 string (% is not a valid character)" },
